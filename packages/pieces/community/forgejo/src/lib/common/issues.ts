@@ -5,6 +5,7 @@ import { labelNames } from './props';
 export const forgejoIssues = {
   create,
   createEpic,
+  addDependency,
 };
 
 async function create({ auth, repo, issue }: { auth: ForgejoAuthProps; repo: RepoRef; issue: IssueInput }): Promise<ForgejoIssue> {
@@ -62,6 +63,62 @@ async function createEpic({ auth, repo, epic, children }: EpicInput): Promise<Ep
   }
 }
 
+// Forgejo answers a dependency that already exists with an error, not with the
+// existing link, so the link is looked up first and once more after a refused
+// write: a call that raced another one for the same link still succeeds.
+async function addDependency({ auth, repo, dependent, blocker }: DependencyInput): Promise<DependencyResult> {
+  const path = forgejoClient.repoPath(repo);
+  if (dependent === blocker) {
+    throw new Error('An issue cannot depend on itself.');
+  }
+  const result = { dependent, blocker };
+  if (await hasDependency({ auth, repo, dependent, blocker })) {
+    return { ...result, created: false };
+  }
+  try {
+    await forgejoClient.call<unknown>({
+      auth,
+      method: HttpMethod.POST,
+      path: `${path}/issues/${dependent}/dependencies`,
+      body: { owner: repo.owner.trim(), repo: repo.repo.trim(), index: blocker },
+    });
+  } catch (error) {
+    if (await hasDependency({ auth, repo, dependent, blocker })) {
+      return { ...result, created: false };
+    }
+    throw error;
+  }
+  return { ...result, created: true };
+}
+
+async function hasDependency({ auth, repo, dependent, blocker }: DependencyInput): Promise<boolean> {
+  const path = forgejoClient.repoPath(repo);
+  const fullName = `${repo.owner.trim()}/${repo.repo.trim()}`.toLowerCase();
+  for (let page = 1; page <= MAX_DEPENDENCY_PAGES; page++) {
+    const issues = await forgejoClient.call<ForgejoIssue[]>({
+      auth,
+      method: HttpMethod.GET,
+      path: `${path}/issues/${dependent}/dependencies`,
+      query: { page: String(page), limit: String(DEPENDENCY_PAGE) },
+    });
+    const list = Array.isArray(issues) ? issues : [];
+    if (list.some((issue) => issue.number === blocker && sameRepository(issue, fullName))) {
+      return true;
+    }
+    if (list.length < DEPENDENCY_PAGE) {
+      return false;
+    }
+  }
+  throw new Error(`Issue #${dependent} has more than ${MAX_DEPENDENCY_PAGES * DEPENDENCY_PAGE} dependencies, too many to check.`);
+}
+
+// A dependency may point into another repository, so the number alone does not
+// name it. An answer without the repository is read as the same repository.
+function sameRepository(issue: ForgejoIssue, fullName: string): boolean {
+  const name = issue.repository?.full_name;
+  return typeof name !== 'string' || name.toLowerCase() === fullName;
+}
+
 function normalizeChildren(children: unknown): IssueInput[] {
   if (!Array.isArray(children) || children.length === 0) {
     throw new Error('An epic needs at least one sub-issue.');
@@ -84,6 +141,8 @@ function normalizeChildren(children: unknown): IssueInput[] {
 }
 
 const MAX_CHILDREN = 25;
+const DEPENDENCY_PAGE = 50;
+const MAX_DEPENDENCY_PAGES = 20;
 
 export type IssueInput = {
   title: string;
@@ -101,4 +160,17 @@ type EpicInput = {
 export type EpicResult = {
   epic: ForgejoIssue;
   children: ForgejoIssue[];
+};
+
+type DependencyInput = {
+  auth: ForgejoAuthProps;
+  repo: RepoRef;
+  dependent: number;
+  blocker: number;
+};
+
+export type DependencyResult = {
+  dependent: number;
+  blocker: number;
+  created: boolean;
 };
