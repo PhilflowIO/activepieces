@@ -101,14 +101,43 @@ describe('read actions', () => {
     })]);
   });
 
-  it('lists the open issues of a repository with GET only', async () => {
+  it('lists the open issues of a repository with GET only, first page by default', async () => {
     const spy = vi.spyOn(httpClient, 'sendRequest').mockResolvedValue(ok([]));
-    await run(listRepoIssuesAction, { owner: 'acme', repo: 'web', state: 'all' });
+    const listed = await run(listRepoIssuesAction, { owner: 'acme', repo: 'web', state: 'all' });
     expect(requests(spy)).toEqual([expect.objectContaining({
       method: HttpMethod.GET,
       url: `${API}/repos/acme/web/issues`,
-      queryParams: { type: 'issues', state: 'all', limit: '30' },
+      queryParams: { type: 'issues', state: 'all', limit: '30', page: '1' },
     })]);
+    expect(listed).toEqual({ items: [], page: 1, limit: 30, full: false });
+  });
+
+  it('lists one page of the issues updated since a point in time', async () => {
+    const spy = vi.spyOn(httpClient, 'sendRequest').mockResolvedValue(ok([issue(7), issue(6)]));
+    const listed = await run(listRepoIssuesAction, {
+      owner: 'acme', repo: 'web', state: 'all', since: '2026-12-09T21:00:00+01:00', page: 3, limit: 2,
+    });
+    expect(requests(spy)).toEqual([expect.objectContaining({
+      method: HttpMethod.GET,
+      url: `${API}/repos/acme/web/issues`,
+      queryParams: { type: 'issues', state: 'all', limit: '2', page: '3', since: '2026-12-09T20:00:00.000Z' },
+    })]);
+    expect(listed).toEqual({ items: [issue(7), issue(6)], page: 3, limit: 2, full: true });
+  });
+
+  it('reports a page with fewer issues than the limit as not full, so paging can stop', async () => {
+    vi.spyOn(httpClient, 'sendRequest').mockResolvedValue(ok([issue(1)]));
+    const listed = await run(listRepoIssuesAction, { owner: 'acme', repo: 'web', page: 2, limit: 50 });
+    expect(listed).toMatchObject({ page: 2, limit: 50, full: false });
+  });
+
+  it('refuses a page below 1 or a since that is no point in time, before any call', async () => {
+    const spy = vi.spyOn(httpClient, 'sendRequest').mockResolvedValue(ok([]));
+    for (const page of [0, -1, 1.5]) {
+      await expect(run(listRepoIssuesAction, { owner: 'acme', repo: 'web', page })).rejects.toThrow('Page');
+    }
+    await expect(run(listRepoIssuesAction, { owner: 'acme', repo: 'web', since: 'yesterday' })).rejects.toThrow('Since');
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it('lists the issues of an organization through the search endpoint', async () => {
