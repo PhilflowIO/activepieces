@@ -1,4 +1,5 @@
 import { PieceCategory, createPiece } from '@activepieces/pieces-framework';
+import { addDependencyAction } from './lib/actions/add-dependency';
 import { addLabelAction } from './lib/actions/add-label';
 import { createCommentAction } from './lib/actions/create-comment';
 import { createEpicAction } from './lib/actions/create-epic';
@@ -24,6 +25,7 @@ export const forgejo = createPiece({
     createEpicAction,
     createCommentAction,
     addLabelAction,
+    addDependencyAction,
   ],
   triggers: [],
 });

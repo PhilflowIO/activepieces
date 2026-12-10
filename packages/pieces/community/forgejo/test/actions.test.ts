@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpError, HttpMethod, httpClient } from '@activepieces/pieces-common';
 import { forgejo } from '../src/index';
+import { addDependencyAction } from '../src/lib/actions/add-dependency';
 import { addLabelAction } from '../src/lib/actions/add-label';
 import { createCommentAction } from '../src/lib/actions/create-comment';
 import { createEpicAction } from '../src/lib/actions/create-epic';
@@ -36,9 +37,9 @@ afterEach(() => {
 });
 
 describe('the piece', () => {
-  it('offers exactly the seven actions and no trigger', () => {
+  it('offers exactly the eight actions and no trigger', () => {
     expect(Object.keys(forgejo.actions()).sort()).toEqual(
-      ['add_label', 'create_comment', 'create_epic', 'create_issue', 'find_issue', 'list_org_issues', 'list_repo_issues'],
+      ['add_dependency', 'add_label', 'create_comment', 'create_epic', 'create_issue', 'find_issue', 'list_org_issues', 'list_repo_issues'],
     );
     expect(Object.keys(forgejo.triggers())).toEqual([]);
   });
@@ -53,11 +54,12 @@ describe('the piece', () => {
       create_epic: 'WRITE',
       create_comment: 'WRITE',
       add_label: 'WRITE',
+      add_dependency: 'WRITE',
     });
   });
 
   it('names owner and repository as parameters of every repository action', () => {
-    for (const action of [findIssueAction, listRepoIssuesAction, createIssueAction, createEpicAction, createCommentAction, addLabelAction]) {
+    for (const action of [findIssueAction, listRepoIssuesAction, createIssueAction, createEpicAction, createCommentAction, addLabelAction, addDependencyAction]) {
       expect(Object.keys(action.props)).toEqual(expect.arrayContaining(['owner', 'repo']));
     }
   });
@@ -99,14 +101,43 @@ describe('read actions', () => {
     })]);
   });
 
-  it('lists the open issues of a repository with GET only', async () => {
+  it('lists the open issues of a repository with GET only, first page by default', async () => {
     const spy = vi.spyOn(httpClient, 'sendRequest').mockResolvedValue(ok([]));
-    await run(listRepoIssuesAction, { owner: 'acme', repo: 'web', state: 'all' });
+    const listed = await run(listRepoIssuesAction, { owner: 'acme', repo: 'web', state: 'all' });
     expect(requests(spy)).toEqual([expect.objectContaining({
       method: HttpMethod.GET,
       url: `${API}/repos/acme/web/issues`,
-      queryParams: { type: 'issues', state: 'all', limit: '30' },
+      queryParams: { type: 'issues', state: 'all', limit: '30', page: '1' },
     })]);
+    expect(listed).toEqual({ items: [], page: 1, limit: 30, full: false });
+  });
+
+  it('lists one page of the issues updated since a point in time', async () => {
+    const spy = vi.spyOn(httpClient, 'sendRequest').mockResolvedValue(ok([issue(7), issue(6)]));
+    const listed = await run(listRepoIssuesAction, {
+      owner: 'acme', repo: 'web', state: 'all', since: '2026-12-09T21:00:00+01:00', page: 3, limit: 2,
+    });
+    expect(requests(spy)).toEqual([expect.objectContaining({
+      method: HttpMethod.GET,
+      url: `${API}/repos/acme/web/issues`,
+      queryParams: { type: 'issues', state: 'all', limit: '2', page: '3', since: '2026-12-09T20:00:00.000Z' },
+    })]);
+    expect(listed).toEqual({ items: [issue(7), issue(6)], page: 3, limit: 2, full: true });
+  });
+
+  it('reports a page with fewer issues than the limit as not full, so paging can stop', async () => {
+    vi.spyOn(httpClient, 'sendRequest').mockResolvedValue(ok([issue(1)]));
+    const listed = await run(listRepoIssuesAction, { owner: 'acme', repo: 'web', page: 2, limit: 50 });
+    expect(listed).toMatchObject({ page: 2, limit: 50, full: false });
+  });
+
+  it('refuses a page below 1 or a since that is no point in time, before any call', async () => {
+    const spy = vi.spyOn(httpClient, 'sendRequest').mockResolvedValue(ok([]));
+    for (const page of [0, -1, 1.5]) {
+      await expect(run(listRepoIssuesAction, { owner: 'acme', repo: 'web', page })).rejects.toThrow('Page');
+    }
+    await expect(run(listRepoIssuesAction, { owner: 'acme', repo: 'web', since: 'yesterday' })).rejects.toThrow('Since');
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it('lists the issues of an organization through the search endpoint', async () => {
@@ -199,6 +230,83 @@ describe('write actions', () => {
     await run(addLabelAction, { owner: 'acme', repo: 'web', number: 5, labels: ['prio'] });
     expect(requests(spy)).toEqual([expect.objectContaining({ method: HttpMethod.POST, url: `${API}/repos/acme/web/issues/5/labels`, body: { labels: ['prio'] } })]);
     await expect(run(addLabelAction, { owner: 'acme', repo: 'web', number: 5, labels: [] })).rejects.toThrow('at least one label');
+  });
+});
+
+describe('add dependency', () => {
+  const linked = (number: number, fullName = 'acme/web') => ({ ...issue(number), repository: { owner: fullName.split('/')[0], name: fullName.split('/')[1], full_name: fullName } });
+  const line = (request: { method: HttpMethod; url: string }) => `${request.method} ${request.url.replace(API, '')}`;
+
+  it('makes the issue depend on the other one when the link is missing', async () => {
+    const spy = vi.spyOn(httpClient, 'sendRequest').mockResolvedValueOnce(ok([linked(3)])).mockResolvedValueOnce(ok(issue(13)));
+    const result = await run(addDependencyAction, { owner: ' acme ', repo: 'web', number: 13, relation: 'depends_on', other: 11 });
+    expect(result).toEqual({ dependent: 13, blocker: 11, created: true });
+    const sent = requests(spy);
+    expect(sent.map(line)).toEqual(['GET /repos/acme/web/issues/13/dependencies', 'POST /repos/acme/web/issues/13/dependencies']);
+    expect(sent[0].queryParams).toEqual({ page: '1', limit: '50' });
+    expect(sent[1].body).toEqual({ owner: 'acme', repo: 'web', index: 11 });
+  });
+
+  it('turns "blocks" around: the other issue depends on this one', async () => {
+    const spy = vi.spyOn(httpClient, 'sendRequest').mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok(issue(13)));
+    const result = await run(addDependencyAction, { owner: 'acme', repo: 'web', number: 11, relation: 'blocks', other: 13 });
+    expect(result).toEqual({ dependent: 13, blocker: 11, created: true });
+    expect(requests(spy).map(line)).toEqual(['GET /repos/acme/web/issues/13/dependencies', 'POST /repos/acme/web/issues/13/dependencies']);
+    expect(requests(spy)[1].body).toEqual({ owner: 'acme', repo: 'web', index: 11 });
+  });
+
+  it('writes nothing when the link already exists', async () => {
+    const spy = vi.spyOn(httpClient, 'sendRequest').mockResolvedValueOnce(ok([linked(11)]));
+    const result = await run(addDependencyAction, { owner: 'acme', repo: 'web', number: 13, relation: 'depends_on', other: 11 });
+    expect(result).toEqual({ dependent: 13, blocker: 11, created: false });
+    expect(requests(spy).map((request) => request.method)).toEqual([HttpMethod.GET]);
+  });
+
+  it('finds an existing link on a later page', async () => {
+    const full = Array.from({ length: 50 }, (_, i) => linked(100 + i));
+    const spy = vi.spyOn(httpClient, 'sendRequest').mockResolvedValueOnce(ok(full)).mockResolvedValueOnce(ok([linked(11)]));
+    const result = await run(addDependencyAction, { owner: 'acme', repo: 'web', number: 13, relation: 'depends_on', other: 11 });
+    expect(result).toMatchObject({ created: false });
+    expect(requests(spy).map((request) => request.queryParams)).toEqual([{ page: '1', limit: '50' }, { page: '2', limit: '50' }]);
+  });
+
+  it('does not mistake the same number in another repository for the link', async () => {
+    const spy = vi.spyOn(httpClient, 'sendRequest').mockResolvedValueOnce(ok([linked(11, 'acme/other')])).mockResolvedValueOnce(ok(issue(13)));
+    const result = await run(addDependencyAction, { owner: 'Acme', repo: 'Web', number: 13, relation: 'depends_on', other: 11 });
+    expect(result).toMatchObject({ created: true });
+    expect(requests(spy)).toHaveLength(2);
+  });
+
+  it('succeeds when the write is refused because a parallel call just made the link', async () => {
+    vi.spyOn(httpClient, 'sendRequest')
+      .mockResolvedValueOnce(ok([]))
+      .mockRejectedValueOnce(new HttpError({}, { status: 500, responseBody: { message: 'issue dependency already exists' } }))
+      .mockResolvedValueOnce(ok([linked(11)]));
+    await expect(run(addDependencyAction, { owner: 'acme', repo: 'web', number: 13, relation: 'depends_on', other: 11 })).resolves.toEqual({
+      dependent: 13,
+      blocker: 11,
+      created: false,
+    });
+  });
+
+  it('lets a refused write leave with its status when the link is still missing', async () => {
+    vi.spyOn(httpClient, 'sendRequest')
+      .mockResolvedValueOnce(ok([]))
+      .mockRejectedValueOnce(new HttpError({}, { status: 404, responseBody: {} }))
+      .mockResolvedValueOnce(ok([]));
+    await expect(run(addDependencyAction, { owner: 'acme', repo: 'web', number: 13, relation: 'depends_on', other: 99 })).rejects.toMatchObject({
+      name: 'ForgejoApiError',
+      status: 404,
+    });
+  });
+
+  it('refuses a link to itself, a bad number or an unknown relation before any call', async () => {
+    const spy = vi.spyOn(httpClient, 'sendRequest');
+    await expect(run(addDependencyAction, { owner: 'acme', repo: 'web', number: 5, relation: 'depends_on', other: 5 })).rejects.toThrow('itself');
+    await expect(run(addDependencyAction, { owner: 'acme', repo: 'web', number: 5, relation: 'depends_on', other: 0 })).rejects.toThrow('at least 1');
+    await expect(run(addDependencyAction, { owner: 'acme', repo: 'web', number: 5, relation: 'relates', other: 6 })).rejects.toThrow('Relation');
+    await expect(run(addDependencyAction, { owner: 'acme/x', repo: 'web', number: 5, relation: 'blocks', other: 6 })).rejects.toThrow('single name');
+    expect(spy).not.toHaveBeenCalled();
   });
 });
 
