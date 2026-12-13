@@ -5,6 +5,7 @@ import { createCommentAction } from './lib/actions/create-comment';
 import { createEpicAction } from './lib/actions/create-epic';
 import { createIssueAction } from './lib/actions/create-issue';
 import { findIssueAction } from './lib/actions/find-issue';
+import { getIssueAction } from './lib/actions/get-issue';
 import { listOrgIssuesAction } from './lib/actions/list-org-issues';
 import { listRepoIssuesAction } from './lib/actions/list-repo-issues';
 import { forgejoAuth } from './lib/auth';
@@ -19,6 +20,7 @@ export const forgejo = createPiece({
   authors: ['PhilflowIO'],
   actions: [
     findIssueAction,
+    getIssueAction,
     listRepoIssuesAction,
     listOrgIssuesAction,
     createIssueAction,
