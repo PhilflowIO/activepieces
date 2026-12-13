@@ -7,6 +7,7 @@ import { createCommentAction } from '../src/lib/actions/create-comment';
 import { createEpicAction } from '../src/lib/actions/create-epic';
 import { createIssueAction } from '../src/lib/actions/create-issue';
 import { findIssueAction } from '../src/lib/actions/find-issue';
+import { getIssueAction } from '../src/lib/actions/get-issue';
 import { listOrgIssuesAction } from '../src/lib/actions/list-org-issues';
 import { listRepoIssuesAction } from '../src/lib/actions/list-repo-issues';
 import { forgejoAuth } from '../src/lib/auth';
@@ -37,9 +38,9 @@ afterEach(() => {
 });
 
 describe('the piece', () => {
-  it('offers exactly the eight actions and no trigger', () => {
+  it('offers exactly the nine actions and no trigger', () => {
     expect(Object.keys(forgejo.actions()).sort()).toEqual(
-      ['add_dependency', 'add_label', 'create_comment', 'create_epic', 'create_issue', 'find_issue', 'list_org_issues', 'list_repo_issues'],
+      ['add_dependency', 'add_label', 'create_comment', 'create_epic', 'create_issue', 'find_issue', 'get_issue', 'list_org_issues', 'list_repo_issues'],
     );
     expect(Object.keys(forgejo.triggers())).toEqual([]);
   });
@@ -48,6 +49,7 @@ describe('the piece', () => {
     const classes = Object.fromEntries(Object.values(forgejo.actions()).map((action) => [action.name, action.classification]));
     expect(classes).toEqual({
       find_issue: 'SEARCH',
+      get_issue: 'READ',
       list_repo_issues: 'READ',
       list_org_issues: 'READ',
       create_issue: 'WRITE',
@@ -59,7 +61,7 @@ describe('the piece', () => {
   });
 
   it('names owner and repository as parameters of every repository action', () => {
-    for (const action of [findIssueAction, listRepoIssuesAction, createIssueAction, createEpicAction, createCommentAction, addLabelAction, addDependencyAction]) {
+    for (const action of [findIssueAction, getIssueAction, listRepoIssuesAction, createIssueAction, createEpicAction, createCommentAction, addLabelAction, addDependencyAction]) {
       expect(Object.keys(action.props)).toEqual(expect.arrayContaining(['owner', 'repo']));
     }
   });
@@ -99,6 +101,24 @@ describe('read actions', () => {
       url: `${API}/repos/acme/web/issues`,
       queryParams: { q: 'Login', type: 'issues', state: 'open', limit: '50' },
     })]);
+  });
+
+  it('reads one issue by its number with GET only, closed and renamed ones too', async () => {
+    const closed = { ...issue(7, 'Renamed after filing'), state: 'closed', closed_at: '2026-12-13T09:00:00Z' };
+    const spy = vi.spyOn(httpClient, 'sendRequest').mockResolvedValue(ok(closed));
+    const read = await run(getIssueAction, { owner: ' acme ', repo: 'web', number: 7 });
+    expect(read).toEqual(closed);
+    expect(requests(spy)).toEqual([expect.objectContaining({ method: HttpMethod.GET, url: `${API}/repos/acme/web/issues/7` })]);
+    expect(requests(spy)[0].queryParams).toBeUndefined();
+    expect(requests(spy)[0].body).toBeUndefined();
+  });
+
+  it('refuses a number below 1 before any call and lets a missing issue leave with 404', async () => {
+    const spy = vi.spyOn(httpClient, 'sendRequest');
+    await expect(run(getIssueAction, { owner: 'acme', repo: 'web', number: 0 })).rejects.toThrow('at least 1');
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRejectedValue(new HttpError({}, { status: 404, responseBody: { message: 'issue does not exist' } }));
+    await expect(run(getIssueAction, { owner: 'acme', repo: 'web', number: 9 })).rejects.toMatchObject({ status: 404 });
   });
 
   it('lists the open issues of a repository with GET only, first page by default', async () => {

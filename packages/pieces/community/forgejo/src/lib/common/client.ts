@@ -112,6 +112,7 @@ export type ForgejoIssue = {
   title: string;
   body: string;
   state: string;
+  closed_at?: string | null;
   html_url: string;
   labels: { id: number; name: string }[];
   repository?: { owner: string; name: string; full_name: string };
