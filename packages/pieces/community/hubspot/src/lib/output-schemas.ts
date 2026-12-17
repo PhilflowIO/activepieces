@@ -470,3 +470,44 @@ export const searchObjectsOutputSchema: OutputSchema = {
 export const createNoteOutputSchema: OutputSchema = { fields: crmObjectFields };
 
 export const createTaskOutputSchema: OutputSchema = { fields: crmObjectFields };
+
+export const listContactsOutputSchema: OutputSchema = {
+	fields: [
+		{
+			key: 'contacts',
+			label: 'Contacts',
+			labelKey: 'name',
+			listItems: [
+				{ key: 'id', label: 'Contact ID' },
+				{ key: 'name', label: 'Name' },
+				{ key: 'firstname', label: 'First Name' },
+				{ key: 'lastname', label: 'Last Name' },
+				{
+					key: 'emails',
+					label: 'Emails',
+					labelKey: 'value',
+					listItems: [
+						{ key: 'value', label: 'Email', format: 'email' },
+						{ key: 'primary', label: 'Primary', format: 'boolean' },
+					],
+				},
+				{
+					key: 'phones',
+					label: 'Phones',
+					labelKey: 'value',
+					listItems: [
+						{ key: 'value', label: 'Phone' },
+						{ key: 'kind', label: 'Kind', description: 'phone or mobile' },
+					],
+				},
+				{ key: 'updated_at', label: 'Updated At', format: 'datetime' },
+				{ key: 'archived', label: 'Archived', format: 'boolean' },
+			],
+		},
+		{
+			key: 'next_cursor',
+			label: 'Next Cursor',
+			description: 'Pass as After to read the next page; null on the last page.',
+		},
+	],
+};
