@@ -12,7 +12,7 @@ export const createShareLinkAction = createAction({
   audience: 'both',
   aiMetadata: {
     description:
-      'Creates a new public share link in Nextcloud for one file or folder. Anyone with the link can view and download it, nobody can change it. Optional expiration (date or days from today), password and label. Each call creates another link, so it is not idempotent. Returns url, token, expiration and id.',
+      'Creates a new public share link in Nextcloud for one file or folder. Anyone with the link can view and download it, nobody can change it. Optional expiration (date or days from today), password and label. The permissions Nextcloud actually granted are checked: if the link allows changing, adding or deleting, the action fails and names the share ID instead of reporting success. Each call creates another link, so it is not idempotent. Returns url, token, expiration, id, permissions and readOnly.',
     idempotent: false,
   },
   props: {

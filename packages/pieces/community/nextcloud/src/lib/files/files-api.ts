@@ -223,14 +223,24 @@ async function createShareLink({ auth, path, expireDate, expiresInDays, password
   if (!values.isRecord(data) || typeof data['url'] !== 'string' || typeof data['token'] !== 'string') {
     throw new NextcloudApiError({ status: 0, message: 'Nextcloud did not return a share link.' });
   }
+  const id = String(data['id']);
+  const permissions = values.numberOf(data['permissions']);
+  if (isNil(permissions) || !ALLOWED_SHARE_PERMISSIONS.has(permissions)) {
+    const granted = isNil(permissions) ? 'unknown permissions' : (permissions & WRITE_PERMISSION_BITS) !== 0 ? `permissions ${permissions}, which allow changing, adding or deleting files` : `unexpected permissions ${permissions}`;
+    throw new NextcloudApiError({
+      status: 0,
+      message: `Nextcloud created share ${id} for ${target} with ${granted} instead of read-only. The share was left in place; check or remove share ${id} in Nextcloud under Sharing.`,
+    });
+  }
   return {
-    id: String(data['id']),
+    id,
     url: data['url'],
     token: data['token'],
     path: typeof data['path'] === 'string' ? data['path'] : target,
     expiration: typeof data['expiration'] === 'string' ? data['expiration'] : null,
     passwordProtected: !isNil(secret) && secret.length > 0,
-    readOnly: true,
+    permissions,
+    readOnly: (permissions & WRITE_PERMISSION_BITS) === 0,
   };
 }
 
@@ -319,6 +329,8 @@ const ZONED_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\
 const LOCAL_TIMESTAMP = /^(\d{4}-\d{2}-\d{2})[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
 const PUBLIC_LINK = 3;
 const READ_ONLY = 1;
+const WRITE_PERMISSION_BITS = 2 | 4 | 8;
+const ALLOWED_SHARE_PERMISSIONS = new Set([1, 17]);
 const TEXT_TYPE_PATTERN = /(json|xml|javascript|ecmascript|yaml|toml|csv|markdown|x-sh|sql|x-httpd-php|calendar|vcard)/;
 const TEXT_EXTENSIONS = new Set([
   'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'xml', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'log',
@@ -349,6 +361,7 @@ export type ShareResult = {
   path: string;
   expiration: string | null;
   passwordProtected: boolean;
+  permissions: number;
   readOnly: boolean;
 };
 

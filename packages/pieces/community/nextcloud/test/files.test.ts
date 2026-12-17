@@ -437,16 +437,29 @@ describe('create share link', () => {
   it('creates a read-only public link with an expiration in days', async () => {
     vi.useFakeTimers({ now: new Date('2026-12-17T10:00:00Z'), toFake: ['Date'] });
     const requests = mockFetch(() =>
-      reply({ body: ocsBody({ id: 501, token: 'AbC123', url: `${SERVER}/index.php/s/AbC123`, expiration: '2026-12-24 00:00:00', path: '/Raven-Test/hallo.txt' }) }),
+      reply({ body: ocsBody({ id: 501, token: 'AbC123', url: `${SERVER}/index.php/s/AbC123`, expiration: '2026-12-24 00:00:00', path: '/Raven-Test/hallo.txt', permissions: 17 }) }),
     );
     const result = await run(createShareLinkAction, { folder: '/Raven-Test', itemPath: 'hallo.txt', expiresInDays: 7 });
     vi.useRealTimers();
     expect(result).toEqual({
-      id: '501', url: `${SERVER}/index.php/s/AbC123`, token: 'AbC123', path: '/Raven-Test/hallo.txt', expiration: '2026-12-24 00:00:00', passwordProtected: false, readOnly: true,
+      id: '501', url: `${SERVER}/index.php/s/AbC123`, token: 'AbC123', path: '/Raven-Test/hallo.txt', expiration: '2026-12-24 00:00:00', passwordProtected: false, permissions: 17, readOnly: true,
     });
     expect(requests[0].method).toBe('POST');
     expect(requests[0].url.pathname).toBe('/ocs/v2.php/apps/files_sharing/api/v1/shares');
     expect(JSON.parse(String(requests[0].body))).toEqual({ path: '/Raven-Test/hallo.txt', shareType: 3, permissions: 1, expireDate: '2026-12-24' });
+  });
+
+  it.each([
+    [15, 'allow changing, adding or deleting files'],
+    [31, 'allow changing, adding or deleting files'],
+    [16, 'unexpected permissions 16'],
+    [undefined, 'unknown permissions'],
+  ])('reports a link created with permissions %s, names the share and deletes nothing', async (permissions, reason) => {
+    const requests = mockFetch(() => reply({ body: ocsBody({ id: 777, token: 't', url: 'u', permissions }) }));
+    const error = await run(createShareLinkAction, { folder: '/Raven-Test', itemPath: 'hallo.txt' }).catch((caught: unknown) => caught);
+    expect(String(error)).toContain(reason);
+    expect(String(error)).toContain('share 777');
+    expect(requests.map((request) => request.method)).toEqual(['POST']);
   });
 
   it('takes the day of a chosen date and refuses date plus days', () => {
