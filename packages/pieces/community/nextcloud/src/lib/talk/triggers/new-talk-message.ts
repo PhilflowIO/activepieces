@@ -1,6 +1,8 @@
 import { Store, TriggerStrategy, createTrigger, isNil } from '@activepieces/pieces-framework';
 import { nextcloudAuth, nextcloudConnection } from '../../auth';
 import { NextcloudAuthProps } from '../../common/client';
+import { pollingGuard } from '../../common/polling-guard';
+import { values } from '../../common/values';
 import { TalkMessage, talkApi } from '../api';
 import { talkProps } from '../props';
 
@@ -45,16 +47,24 @@ export const newTalkMessageTrigger = createTrigger({
     ],
   },
   async onEnable({ auth, propsValue, store }) {
+    await pollingGuard.reset({ store });
     const connection = nextcloudConnection.toProps(auth);
-    await talkApi.requireTalk(connection);
-    const highestId = await talkApi.latestMessageId({ auth: connection, conversation: talkApi.token(propsValue.conversation) });
-    await store.put(STATE_KEY, { highestId });
+    const conversation = talkApi.token(propsValue.conversation);
+    await pollingGuard.guarded({
+      store,
+      request: async () => {
+        await talkApi.requireTalk(connection);
+        const highestId = await talkApi.latestMessageId({ auth: connection, conversation });
+        await store.put(STATE_KEY, { highestId });
+      },
+    });
   },
   async onDisable({ store }) {
     await store.delete(STATE_KEY);
   },
   async run({ auth, propsValue, store }) {
-    return poll({ auth: nextcloudConnection.toProps(auth), conversation: talkApi.token(propsValue.conversation), store });
+    const conversation = talkApi.token(propsValue.conversation);
+    return pollingGuard.guarded({ store, request: () => poll({ auth: nextcloudConnection.toProps(auth), conversation, store }) });
   },
   async test({ auth, propsValue }) {
     const messages = await talkApi.history({ auth: nextcloudConnection.toProps(auth), conversation: talkApi.token(propsValue.conversation), limit: TEST_WINDOW });
@@ -66,22 +76,22 @@ export const newTalkMessageTrigger = createTrigger({
 });
 
 async function poll({ auth, conversation, store }: { auth: NextcloudAuthProps; conversation: string; store: Store }): Promise<TalkMessage[]> {
-  const state = await store.get<PollState>(STATE_KEY);
-  if (isNil(state) || typeof state.highestId !== 'number') {
+  const known = highestIdOf(await store.get<unknown>(STATE_KEY));
+  if (isNil(known)) {
     await store.put(STATE_KEY, { highestId: await talkApi.latestMessageId({ auth, conversation }) });
     return [];
   }
-  const messages = await talkApi.messagesAfter({ auth, conversation, lastKnownMessageId: state.highestId, limit: POLL_LIMIT });
-  const highestId = messages.reduce((highest, message) => Math.max(highest, message.id), state.highestId);
+  const messages = await talkApi.messagesAfter({ auth, conversation, lastKnownMessageId: known, limit: POLL_LIMIT });
+  const highestId = messages.reduce((highest, message) => Math.max(highest, message.id), known);
   await store.put(STATE_KEY, { highestId });
-  return messages.filter((message) => !message.isSystemMessage && message.id > state.highestId);
+  return messages.filter((message) => !message.isSystemMessage && message.id > known);
+}
+
+function highestIdOf(state: unknown): number | undefined {
+  return values.isRecord(state) ? values.numberOf(state['highestId']) : undefined;
 }
 
 const STATE_KEY = 'new_talk_message_state';
 const POLL_LIMIT = 100;
 const TEST_WINDOW = 50;
 const TEST_ITEMS = 5;
-
-type PollState = {
-  highestId: number;
-};

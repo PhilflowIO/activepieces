@@ -1,6 +1,8 @@
 import { Store, TriggerStrategy, createTrigger, isNil } from '@activepieces/pieces-framework';
 import { nextcloudAuth, nextcloudConnection } from '../../auth';
 import { NextcloudAuthProps } from '../../common/client';
+import { pollingGuard } from '../../common/polling-guard';
+import { values } from '../../common/values';
 import { DeckCardSummary, deckApi } from '../api';
 import { deckProps } from '../props';
 
@@ -55,16 +57,24 @@ export const newDeckCardTrigger = createTrigger({
     ],
   },
   async onEnable({ auth, propsValue, store }) {
+    await pollingGuard.reset({ store });
     const connection = nextcloudConnection.toProps(auth);
-    await deckApi.requireDeck(connection);
-    const snapshot = await loadCards({ auth: connection, board: deckApi.boardId(propsValue.board), stack: optionalStack(propsValue.stack) });
-    await store.put(STATE_KEY, { highestId: snapshot.highestId });
+    await pollingGuard.guarded({
+      store,
+      request: async () => {
+        await deckApi.requireDeck(connection);
+        const snapshot = await loadCards({ auth: connection, board: deckApi.boardId(propsValue.board), stack: optionalStack(propsValue.stack) });
+        await store.put(STATE_KEY, { highestId: snapshot.highestId });
+      },
+    });
   },
   async onDisable({ store }) {
     await store.delete(STATE_KEY);
   },
   async run({ auth, propsValue, store }) {
-    return poll({ auth: nextcloudConnection.toProps(auth), board: deckApi.boardId(propsValue.board), stack: optionalStack(propsValue.stack), store });
+    const board = deckApi.boardId(propsValue.board);
+    const stack = optionalStack(propsValue.stack);
+    return pollingGuard.guarded({ store, request: () => poll({ auth: nextcloudConnection.toProps(auth), board, stack, store }) });
   },
   async test({ auth, propsValue }) {
     const snapshot = await loadCards({ auth: nextcloudConnection.toProps(auth), board: deckApi.boardId(propsValue.board), stack: optionalStack(propsValue.stack) });
@@ -73,15 +83,19 @@ export const newDeckCardTrigger = createTrigger({
 });
 
 async function poll({ auth, board, stack, store }: { auth: NextcloudAuthProps; board: number; stack: number | undefined; store: Store }): Promise<DeckCardSummary[]> {
-  const state = await store.get<PollState>(STATE_KEY);
+  const known = highestIdOf(await store.get<unknown>(STATE_KEY));
   const snapshot = await loadCards({ auth, board, stack });
-  if (isNil(state) || typeof state.highestId !== 'number') {
+  if (isNil(known)) {
     await store.put(STATE_KEY, { highestId: snapshot.highestId });
     return [];
   }
-  const fresh = snapshot.cards.filter((card) => card.id > state.highestId).sort((a, b) => a.id - b.id);
-  await store.put(STATE_KEY, { highestId: Math.max(state.highestId, snapshot.highestId) });
+  const fresh = snapshot.cards.filter((card) => card.id > known).sort((a, b) => a.id - b.id);
+  await store.put(STATE_KEY, { highestId: Math.max(known, snapshot.highestId) });
   return fresh;
+}
+
+function highestIdOf(state: unknown): number | undefined {
+  return values.isRecord(state) ? values.numberOf(state['highestId']) : undefined;
 }
 
 async function loadCards({ auth, board, stack }: { auth: NextcloudAuthProps; board: number; stack: number | undefined }): Promise<{ cards: DeckCardSummary[]; highestId: number }> {
@@ -99,7 +113,3 @@ function optionalStack(value: unknown): number | undefined {
 
 const STATE_KEY = 'new_deck_card_state';
 const TEST_ITEMS = 5;
-
-type PollState = {
-  highestId: number;
-};
