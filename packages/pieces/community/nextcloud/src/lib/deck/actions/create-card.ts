@@ -36,7 +36,7 @@ export const createCardAction = createAction({
     const duedate = deckApi.toIsoDate(propsValue.duedate);
     await deckApi.requireDeck(connection);
     const column = await deckApi.requireStack({ auth: connection, board, stack });
-    const created = await deckApi.createCard({ auth: connection, board, stack: column.id, title, description: propsValue.description, duedate });
+    const created = await deckApi.createCard({ auth: connection, board, column, title, description: propsValue.description, duedate });
     if (assignee.length > 0) {
       await deckApi.assignUser({ auth: connection, board, stack, card: created.id, user: assignee });
     }

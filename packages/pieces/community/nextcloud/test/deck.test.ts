@@ -207,7 +207,7 @@ describe('get_card', () => {
 describe('create_card', () => {
   it('creates a plain card with an ISO due date and assigns the user', async () => {
     const requests = route({
-      [`GET ${DECK}/boards/27/stacks`]: () => json(JSON.parse(stacks([]))),
+      [`GET ${DECK}/boards/27/stacks`]: () => json(JSON.parse(stacks([{ stack: 99, cards: [card(3, { order: 7 }), card(4, { order: 3 })] }]))),
       [`POST ${DECK}/boards/27/stacks/99/cards`]: () => json(card(140, { assignedUsers: [] })),
       [`PUT ${DECK}/boards/27/stacks/99/cards/140/assignUser`]: () => json({ id: 1, cardId: 140 }),
     });
@@ -220,7 +220,7 @@ describe('create_card', () => {
       assignee: 'anna',
     });
     const create = requests.find((request) => request.method === 'POST');
-    expect(bodyOf(create)).toEqual({ title: 'Prepare', type: 'plain', order: 999, description: '**bold**', duedate: '2026-12-31T09:00:00.000Z' });
+    expect(bodyOf(create)).toEqual({ title: 'Prepare', type: 'plain', order: 8, description: '**bold**', duedate: '2026-12-31T09:00:00.000Z' });
     expect(bodyOf(requests.find((request) => request.url.pathname.endsWith('/assignUser')))).toEqual({ userId: 'anna' });
     expect(result).toMatchObject({ id: 140, assignedUsers: ['anna'], url: `${SERVER}/index.php/apps/deck/board/27/card/140` });
   });
@@ -232,7 +232,7 @@ describe('create_card', () => {
     });
     await run(createCardAction, { board: 27, stack: 99, title: 'Plain' });
     expect(requests.filter((request) => request.url.pathname.endsWith('/assignUser'))).toHaveLength(0);
-    expect(bodyOf(requests.find((request) => request.method === 'POST'))).toMatchObject({ description: '', duedate: null });
+    expect(bodyOf(requests.find((request) => request.method === 'POST'))).toMatchObject({ description: '', duedate: null, order: 0 });
     await expect(run(createCardAction, { board: 27, stack: 99, title: 'X', duedate: 'tomorrow-ish' })).rejects.toThrow('not a valid date');
   });
 

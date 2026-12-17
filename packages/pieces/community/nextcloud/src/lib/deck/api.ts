@@ -76,12 +76,13 @@ async function getCard({ auth, board, stack, card }: CardLocation & { auth: Next
   return requireCard(response.body);
 }
 
-async function createCard({ auth, board, stack, title, description, duedate }: CreateCardParams): Promise<DeckCard> {
+async function createCard({ auth, board, column, title, description, duedate }: CreateCardParams): Promise<DeckCard> {
+  const order = column.cards.reduce((highest, entry) => Math.max(highest, entry.order + 1), 0);
   const response = await nextcloudClient.rest({
     auth,
     method: 'POST',
-    path: `${API}/boards/${board}/stacks/${stack}/cards`,
-    body: { title, type: 'plain', order: NEW_CARD_ORDER, description: description ?? '', duedate: duedate ?? null },
+    path: `${API}/boards/${board}/stacks/${column.id}/cards`,
+    body: { title, type: 'plain', order, description: description ?? '', duedate: duedate ?? null },
   });
   return requireCard(response.body);
 }
@@ -315,7 +316,6 @@ function unexpected(what: string): NextcloudApiError {
 }
 
 const API = '/index.php/apps/deck/api/v1.0';
-const NEW_CARD_ORDER = 999;
 const USER_PARTICIPANT = 0;
 
 export type DeckUser = {
@@ -398,7 +398,7 @@ type CardLocation = {
 type CreateCardParams = {
   auth: NextcloudAuthProps;
   board: number;
-  stack: number;
+  column: DeckStack;
   title: string;
   description?: string;
   duedate?: string;
