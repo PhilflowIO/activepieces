@@ -240,11 +240,7 @@ function expirationDate({ expireDate, expiresInDays, now }: { expireDate: string
     throw new NextcloudApiError({ status: 0, message: 'Set either an expiration date or a number of days, not both.' });
   }
   if (date.length > 0) {
-    const day = /^(\d{4}-\d{2}-\d{2})/.exec(date)?.[1];
-    if (isNil(day) || Number.isNaN(Date.parse(day))) {
-      throw new NextcloudApiError({ status: 0, message: 'The expiration date must be a date such as 2027-01-31.' });
-    }
-    return day;
+    return calendarDay(date);
   }
   if (isNil(expiresInDays)) {
     return undefined;
@@ -252,7 +248,36 @@ function expirationDate({ expireDate, expiresInDays, now }: { expireDate: string
   if (!Number.isInteger(expiresInDays) || expiresInDays < 1) {
     throw new NextcloudApiError({ status: 0, message: 'Expires in days must be a whole number of at least 1.' });
   }
-  return new Date(now.getTime() + expiresInDays * DAY_MS).toISOString().slice(0, 10);
+  return dayIn({ instant: new Date(now.getTime() + expiresInDays * DAY_MS), timeZone: SHARE_TIME_ZONE });
+}
+
+function calendarDay(value: string): string {
+  const plain = /^(\d{4}-\d{2}-\d{2})$/.exec(value)?.[1];
+  if (!isNil(plain) && isRealDay(plain)) {
+    return plain;
+  }
+  if (ZONED_TIMESTAMP.test(value)) {
+    const instant = new Date(value);
+    if (!Number.isNaN(instant.getTime())) {
+      return dayIn({ instant, timeZone: SHARE_TIME_ZONE });
+    }
+  }
+  const local = LOCAL_TIMESTAMP.exec(value)?.[1];
+  if (!isNil(local) && isRealDay(local)) {
+    return local;
+  }
+  throw new NextcloudApiError({ status: 0, message: 'The expiration date must be a date such as 2027-01-31.' });
+}
+
+function dayIn({ instant, timeZone }: { instant: Date; timeZone: string }): string {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(instant);
+  const part = (type: string): string => parts.find((entry) => entry.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+function isRealDay(day: string): boolean {
+  const parsed = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day;
 }
 
 function isTextual({ contentType, name }: { contentType: string | undefined; name: string }): boolean {
@@ -289,6 +314,9 @@ const ASSEMBLY_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_TEXT_BYTES = 1024 * 1024;
 const MAX_BINARY_BYTES = 100 * 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const SHARE_TIME_ZONE = 'Europe/Berlin';
+const ZONED_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i;
+const LOCAL_TIMESTAMP = /^(\d{4}-\d{2}-\d{2})[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
 const PUBLIC_LINK = 3;
 const READ_ONLY = 1;
 const TEXT_TYPE_PATTERN = /(json|xml|javascript|ecmascript|yaml|toml|csv|markdown|x-sh|sql|x-httpd-php|calendar|vcard)/;

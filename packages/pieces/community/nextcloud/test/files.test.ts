@@ -407,6 +407,25 @@ describe('create share link', () => {
     expect(() => filesApi.expirationDate({ expireDate: undefined, expiresInDays: 0, now: new Date() })).toThrow('at least 1');
   });
 
+  it.each([
+    ['2027-01-31', '2027-01-31'],
+    ['2027-01-30T23:00:00.000Z', '2027-01-31'],
+    ['2027-07-31T22:30:00Z', '2027-08-01'],
+    ['2027-01-31T23:59:00-05:00', '2027-02-01'],
+    ['2027-01-31T10:00', '2027-01-31'],
+  ])('reads the expiration %s as the German calendar day %s', (input, day) => {
+    expect(filesApi.expirationDate({ expireDate: input, expiresInDays: undefined, now: new Date() })).toBe(day);
+  });
+
+  it('rejects an expiration that is not a real day', () => {
+    expect(() => filesApi.expirationDate({ expireDate: '2027-02-30', expiresInDays: undefined, now: new Date() })).toThrow('such as 2027-01-31');
+    expect(() => filesApi.expirationDate({ expireDate: 'next friday', expiresInDays: undefined, now: new Date() })).toThrow('such as 2027-01-31');
+  });
+
+  it('counts days from today in German time, also shortly before midnight UTC', () => {
+    expect(filesApi.expirationDate({ expireDate: undefined, expiresInDays: 7, now: new Date('2026-12-17T23:30:00Z') })).toBe('2026-12-25');
+  });
+
   it('refuses to share the whole account', async () => {
     const requests = mockFetch(() => reply({ body: ocsBody({}) }));
     await expect(run(createShareLinkAction, {})).rejects.toThrow('not the whole account');
