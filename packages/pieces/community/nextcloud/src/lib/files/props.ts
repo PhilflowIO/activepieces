@@ -37,6 +37,6 @@ function subPath({ displayName, description, required }: { displayName: string; 
 }
 
 function resolvePath({ folder: base, subPath: rest }: { folder: string | undefined | null; subPath: string | undefined | null }): string {
-  return nextcloudClient.normalizePath(`${base ?? ''}/${rest ?? ''}`);
+  return nextcloudClient.normalizePath(`${(base ?? '').trim()}/${(rest ?? '').trim()}`);
 }
 

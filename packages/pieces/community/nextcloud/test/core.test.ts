@@ -54,6 +54,9 @@ describe('nextcloudClient', () => {
     expect(nextcloudClient.encodePath('/Raven Test//a#b/')).toBe('/Raven%20Test/a%23b');
     expect(nextcloudClient.encodePath('')).toBe('/');
     expect(() => nextcloudClient.normalizePath('/a/../b')).toThrow('".."');
+    expect(nextcloudClient.normalizePath('  /Raven-Test/a b/  ')).toBe('/Raven-Test/a b');
+    expect(() => nextcloudClient.normalizePath('/Raven-Test /x')).toThrow('"Raven-Test " starts or ends with a space');
+    expect(() => nextcloudClient.normalizePath('/Raven-Test/ x')).toThrow('" x" starts or ends with a space');
     expect(nextcloudClient.davFilesUrl({ auth: props, user: 'a@b.c', path: 'x y' })).toBe(`${SERVER}/remote.php/dav/files/a%40b.c/x%20y`);
   });
 

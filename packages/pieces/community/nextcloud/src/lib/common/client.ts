@@ -196,11 +196,15 @@ function davFilesUrl({ auth, user, path }: { auth: NextcloudAuthProps; user: str
 
 function normalizePath(value: string | undefined): string {
   const segments = (value ?? '')
+    .trim()
     .split('/')
-    .map((segment) => segment.trim())
     .filter((segment) => segment.length > 0);
   if (segments.some((segment) => segment === '.' || segment === '..')) {
     throw new NextcloudApiError({ status: 0, message: 'A path must not contain "." or ".." segments.' });
+  }
+  const padded = segments.find((segment) => segment.trim() !== segment);
+  if (!isNil(padded)) {
+    throw new NextcloudApiError({ status: 0, message: `The path part "${padded}" starts or ends with a space. Remove the space, or use the exact name as it is in Nextcloud.` });
   }
   return `/${segments.join('/')}`;
 }
