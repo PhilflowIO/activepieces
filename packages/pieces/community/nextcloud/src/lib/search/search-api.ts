@@ -59,7 +59,7 @@ async function searchOne({ auth, provider, term, limit }: { auth: NextcloudAuthP
     const hasMore = data['isPaginated'] === true && !isNil(data['cursor']) && results.length >= limit;
     return { ok: true, provider, results, hasMore };
   } catch (error) {
-    if (error instanceof NextcloudApiError && error.status === 401) {
+    if (error instanceof NextcloudApiError && STOP_STATUSES.has(error.status)) {
       throw error;
     }
     return { ok: false, provider, error: error instanceof Error ? error.message : String(error) };
@@ -108,11 +108,17 @@ function absoluteUrl({ auth, value }: { auth: NextcloudAuthProps; value: unknown
 async function mapWithLimit<T, R>({ items, limit, worker }: { items: T[]; limit: number; worker: (item: T) => Promise<R> }): Promise<R[]> {
   const results: R[] = [];
   let next = 0;
+  let aborted = false;
   const lane = async (): Promise<void> => {
-    while (next < items.length) {
+    while (!aborted && next < items.length) {
       const index = next;
       next += 1;
-      results[index] = await worker(items[index]);
+      try {
+        results[index] = await worker(items[index]);
+      } catch (error) {
+        aborted = true;
+        throw error;
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => lane()));
@@ -128,6 +134,7 @@ function unique(values: string[]): string[] {
 const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 25;
 const MAX_PARALLEL = 5;
+const STOP_STATUSES = new Set([401, 429]);
 
 export type SearchProvider = {
   id: string;

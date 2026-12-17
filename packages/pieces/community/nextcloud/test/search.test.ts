@@ -123,3 +123,16 @@ describe('unified search', () => {
     expect(requests).toHaveLength(0);
   });
 });
+
+describe('unified search on a refused or throttled login', () => {
+  const MANY = Array.from({ length: 12 }, (_, index) => ({ id: `provider-${index}`, appId: 'app', name: `P${index}`, order: index }));
+
+  it.each([401, 429])('stops starting new provider searches after a %i', async (status) => {
+    const requests = mockFetch((request) =>
+      request.url.pathname === '/ocs/v2.php/search/providers' ? reply({ body: ocsBody(MANY) }) : reply({ status, body: ocsBody(null, status) }),
+    );
+    await expect(run(unifiedSearchAction, { term: 'x' })).rejects.toThrow(`(${status})`);
+    const searches = requests.filter((request) => request.url.pathname.endsWith('/search'));
+    expect(searches.length).toBeLessThanOrEqual(5);
+  });
+});
