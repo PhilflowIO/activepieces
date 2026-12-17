@@ -1,5 +1,6 @@
 import { isNil } from '@activepieces/pieces-framework';
 import { NextcloudApiError, NextcloudAuthProps, nextcloudClient } from '../common/client';
+import { values } from '../common/values';
 
 export const deckApi = {
   requireDeck,
@@ -116,9 +117,9 @@ async function addComment({ auth, card, message }: { auth: NextcloudAuthProps; c
   }
   return {
     id: record['id'],
-    message: stringOr(record['message'], message),
-    actorId: stringOr(record['actorId'], ''),
-    creationDateTime: stringOr(record['creationDateTime'], ''),
+    message: values.textOf(record['message']) ?? message,
+    actorId: values.textOf(record['actorId']) ?? '',
+    creationDateTime: values.textOf(record['creationDateTime']) ?? '',
   };
 }
 
@@ -208,9 +209,9 @@ function parseBoard(value: unknown): DeckBoard | undefined {
   return {
     id: record['id'],
     title: record['title'],
-    color: stringOr(record['color'], ''),
+    color: values.textOf(record['color']) ?? '',
     archived: record['archived'] === true,
-    deletedAt: numberOr(record['deletedAt'], 0),
+    deletedAt: values.numberOf(record['deletedAt']) ?? 0,
     owner: parseUser(record['owner']) ?? { uid: '', displayName: '' },
     users: asArray(record['users']).map((entry) => parseUser(entry)).filter((user): user is DeckUser => !isNil(user)),
     aclUsers: asArray(record['acl']).flatMap((entry) => {
@@ -235,8 +236,8 @@ function parseStack(value: unknown): DeckStack | undefined {
   return {
     id: record['id'],
     title: record['title'],
-    order: numberOr(record['order'], 0),
-    deletedAt: numberOr(record['deletedAt'], 0),
+    order: values.numberOf(record['order']) ?? 0,
+    deletedAt: values.numberOf(record['deletedAt']) ?? 0,
     cards: asArray(record['cards'])
       .map((entry) => parseCard(entry))
       .filter((card): card is DeckCard => !isNil(card) && !card.archived && card.deletedAt === 0)
@@ -253,19 +254,19 @@ function parseCard(value: unknown): DeckCard | undefined {
   return {
     id: record['id'],
     title: record['title'],
-    description: stringOr(record['description'], ''),
-    stackId: numberOr(record['stackId'], 0),
-    type: stringOr(record['type'], 'plain'),
+    description: values.textOf(record['description']) ?? '',
+    stackId: values.numberOf(record['stackId']) ?? 0,
+    type: values.textOf(record['type']) ?? 'plain',
     owner: typeof owner === 'string' ? owner : parseUser(owner)?.uid ?? '',
-    order: numberOr(record['order'], 0),
+    order: values.numberOf(record['order']) ?? 0,
     archived: record['archived'] === true,
-    deletedAt: numberOr(record['deletedAt'], 0),
+    deletedAt: values.numberOf(record['deletedAt']) ?? 0,
     duedate: nullableString(record['duedate']),
     startdate: nullableString(record['startdate']),
     done: nullableString(record['done']),
-    createdAt: numberOr(record['createdAt'], 0),
-    lastModified: numberOr(record['lastModified'], 0),
-    commentsCount: numberOr(record['commentsCount'], 0),
+    createdAt: values.numberOf(record['createdAt']) ?? 0,
+    lastModified: values.numberOf(record['lastModified']) ?? 0,
+    commentsCount: values.numberOf(record['commentsCount']) ?? 0,
     assignedUsers: asArray(record['assignedUsers']).flatMap((entry) => {
       const participant = parseUser(asRecord(entry)?.['participant']);
       return isNil(participant) ? [] : [participant.uid];
@@ -282,24 +283,18 @@ function parseUser(value: unknown): DeckUser | undefined {
   if (isNil(record) || typeof record['uid'] !== 'string') {
     return undefined;
   }
-  return { uid: record['uid'], displayName: stringOr(record['displayname'], record['uid']) };
+  return { uid: record['uid'], displayName: values.textOf(record['displayname']) ?? record['uid'] };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : undefined;
+  return values.isRecord(value) ? value : undefined;
 }
 
 function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-function stringOr(value: unknown, fallback: string): string {
-  return typeof value === 'string' ? value : fallback;
-}
 
-function numberOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
 
 function nullableString(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null;

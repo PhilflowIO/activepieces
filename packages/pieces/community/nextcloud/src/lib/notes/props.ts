@@ -1,5 +1,6 @@
 import { Property } from '@activepieces/pieces-framework';
 import { nextcloudAuth, nextcloudConnection } from '../auth';
+import { dropdowns } from '../common/dropdowns';
 import { notesApi } from './api';
 
 export const notesProps = {
@@ -15,18 +16,12 @@ function note() {
     refreshers: [],
     options: async ({ auth }) => {
       if (!auth) {
-        return { disabled: true, options: [], placeholder: 'Connect your Nextcloud account first' };
+        return dropdowns.disabled<number>('Connect your Nextcloud account first');
       }
-      try {
+      return dropdowns.loadOptions(async () => {
         const notes = await notesApi.list({ auth: nextcloudConnection.toProps(auth) });
-        return {
-          disabled: false,
-          options: notes.map((entry) => ({ label: entry.category === '' ? entry.title : `${entry.title} (${entry.category})`, value: entry.id })),
-          placeholder: notes.length === 0 ? 'No notes found' : undefined,
-        };
-      } catch (error) {
-        return { disabled: true, options: [], placeholder: error instanceof Error ? error.message : 'Could not load the notes' };
-      }
+        return notes.map((entry) => ({ label: entry.category === '' ? entry.title : `${entry.title} (${entry.category})`, value: entry.id }));
+      });
     },
   });
 }

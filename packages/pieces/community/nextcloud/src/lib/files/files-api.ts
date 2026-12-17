@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { FilesService, isNil } from '@activepieces/pieces-framework';
 import { NextcloudApiError, NextcloudAuthProps, nextcloudClient } from '../common/client';
+import { values } from '../common/values';
 import { FileEntry, filesDav } from './dav';
 
 export const filesApi = {
@@ -185,7 +186,7 @@ async function createShareLink({ auth, path, expireDate, expiresInDays, password
       ...(isNil(title) || title.length === 0 ? {} : { label: title }),
     },
   });
-  if (!isRecord(data) || typeof data['url'] !== 'string' || typeof data['token'] !== 'string') {
+  if (!values.isRecord(data) || typeof data['url'] !== 'string' || typeof data['token'] !== 'string') {
     throw new NextcloudApiError({ status: 0, message: 'Nextcloud did not return a share link.' });
   }
   return {
@@ -248,9 +249,6 @@ function toBuffer(body: unknown): Buffer {
   return Buffer.from(typeof body === 'string' ? body : '');
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 const CHUNK_SIZE = 10 * 1024 * 1024;
 const MAX_TEXT_BYTES = 1024 * 1024;

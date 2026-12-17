@@ -1,5 +1,6 @@
 import { isNil } from '@activepieces/pieces-framework';
 import { NextcloudApiError, NextcloudAuthProps, nextcloudClient } from '../common/client';
+import { values } from '../common/values';
 
 export const searchApi = {
   providers,
@@ -50,7 +51,7 @@ async function searchOne({ auth, provider, term, limit }: { auth: NextcloudAuthP
       path: `/search/providers/${encodeURIComponent(provider.id)}/search`,
       query: { term, limit },
     });
-    if (!isRecord(data)) {
+    if (!values.isRecord(data)) {
       return { ok: false, provider, error: 'Nextcloud did not return search results for this provider.' };
     }
     const entries = Array.isArray(data['entries']) ? data['entries'] : [];
@@ -66,7 +67,7 @@ async function searchOne({ auth, provider, term, limit }: { auth: NextcloudAuthP
 }
 
 function toProvider(candidate: unknown): SearchProvider[] {
-  if (!isRecord(candidate) || typeof candidate['id'] !== 'string') {
+  if (!values.isRecord(candidate) || typeof candidate['id'] !== 'string') {
     return [];
   }
   const id = candidate['id'];
@@ -79,17 +80,17 @@ function toProvider(candidate: unknown): SearchProvider[] {
 }
 
 function toResult({ auth, provider, entry }: { auth: NextcloudAuthProps; provider: SearchProvider; entry: unknown }): SearchResult[] {
-  if (!isRecord(entry)) {
+  if (!values.isRecord(entry)) {
     return [];
   }
   return [{
     provider: provider.id,
     providerName: provider.name,
-    title: stringOr(entry['title']),
-    subline: stringOr(entry['subline']),
+    title: values.textOf(entry['title']) ?? '',
+    subline: values.textOf(entry['subline']) ?? '',
     url: absoluteUrl({ auth, value: entry['resourceUrl'] }),
     thumbnailUrl: absoluteUrl({ auth, value: entry['thumbnailUrl'] }),
-    attributes: isRecord(entry['attributes']) ? entry['attributes'] : {},
+    attributes: values.isRecord(entry['attributes']) ? entry['attributes'] : {},
   }];
 }
 
@@ -122,13 +123,7 @@ function unique(values: string[]): string[] {
   return [...new Set(values)];
 }
 
-function stringOr(value: unknown): string {
-  return typeof value === 'string' ? value : '';
-}
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 25;

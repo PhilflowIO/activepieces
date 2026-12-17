@@ -1,4 +1,5 @@
 import { NextcloudApiError, NextcloudAuthProps, nextcloudClient } from '../common/client';
+import { values } from '../common/values';
 
 export const talkApi = {
   requireTalk,
@@ -18,7 +19,7 @@ async function requireTalk(auth: NextcloudAuthProps): Promise<void> {
 
 async function listRooms(auth: NextcloudAuthProps): Promise<TalkRoom[]> {
   const data = await nextcloudClient.ocs<unknown>({ auth, method: 'GET', path: `${ROOM_BASE}/room`, query: { noStatusUpdate: 1 } });
-  return (Array.isArray(data) ? data : []).filter(isRecord).map((entry) => toRoom(entry));
+  return (Array.isArray(data) ? data : []).filter(values.isRecord).map((entry) => toRoom(entry));
 }
 
 async function history({ auth, conversation, limit }: { auth: NextcloudAuthProps; conversation: string; limit: number }): Promise<TalkMessage[]> {
@@ -33,7 +34,7 @@ async function messagesAfter({ auth, conversation, lastKnownMessageId, limit }: 
 
 async function latestMessageId({ auth, conversation }: { auth: NextcloudAuthProps; conversation: string }): Promise<number> {
   const raw = await receive({ auth, conversation, query: { lookIntoFuture: 0, limit: 1 } });
-  return raw.reduce((highest, entry) => Math.max(highest, numberOf(entry['id']) ?? 0), 0);
+  return raw.reduce((highest, entry) => Math.max(highest, values.numberOf(entry['id']) ?? 0), 0);
 }
 
 async function sendMessage({ auth, conversation, message, replyTo, silent }: SendMessageParams): Promise<TalkMessage> {
@@ -43,7 +44,7 @@ async function sendMessage({ auth, conversation, message, replyTo, silent }: Sen
     path: `${CHAT_BASE}/chat/${encodeURIComponent(conversation)}`,
     body: { message, ...(replyTo === undefined ? {} : { replyTo }), ...(silent ? { silent: true } : {}) },
   });
-  if (!isRecord(data)) {
+  if (!values.isRecord(data)) {
     throw new NextcloudApiError({ status: 0, message: 'Talk did not return the sent message.' });
   }
   return toMessage({ auth, entry: data });
@@ -61,7 +62,7 @@ function roomSummary({ auth, room }: { auth: NextcloudAuthProps; room: TalkRoom 
     unreadMention: room.unreadMention,
     lastActivity: isoFromSeconds(room.lastActivity),
     lastMessage: last === null ? null : shorten(resolvePlaceholders(last)),
-    lastMessageAuthor: last === null ? null : (textOf(last['actorDisplayName']) ?? null),
+    lastMessageAuthor: last === null ? null : (values.textOf(last['actorDisplayName']) ?? null),
     url: nextcloudClient.webUrl(auth, `/index.php/call/${encodeURIComponent(room.token)}`),
   };
 }
@@ -86,7 +87,7 @@ async function receive({ auth, conversation, query }: { auth: NextcloudAuthProps
       path: `${CHAT_BASE}/chat/${encodeURIComponent(conversation)}`,
       query: { ...query, setReadMarker: 0, markNotificationsAsRead: 0, noStatusUpdate: 1, includeLastKnown: 0 },
     });
-    return (Array.isArray(data) ? data : []).filter(isRecord);
+    return (Array.isArray(data) ? data : []).filter(values.isRecord);
   } catch (error) {
     if (error instanceof NextcloudApiError && error.status === 304) {
       return [];
@@ -100,53 +101,53 @@ async function receive({ auth, conversation, query }: { auth: NextcloudAuthProps
 
 function toRoom(entry: Record<string, unknown>): TalkRoom {
   return {
-    token: textOf(entry['token']) ?? '',
-    name: textOf(entry['name']) ?? '',
-    displayName: textOf(entry['displayName']) ?? textOf(entry['name']) ?? '',
-    type: numberOf(entry['type']) ?? 0,
-    unreadMessages: numberOf(entry['unreadMessages']) ?? 0,
+    token: values.textOf(entry['token']) ?? '',
+    name: values.textOf(entry['name']) ?? '',
+    displayName: values.textOf(entry['displayName']) ?? values.textOf(entry['name']) ?? '',
+    type: values.numberOf(entry['type']) ?? 0,
+    unreadMessages: values.numberOf(entry['unreadMessages']) ?? 0,
     unreadMention: entry['unreadMention'] === true,
-    lastActivity: numberOf(entry['lastActivity']) ?? 0,
-    lastMessage: isRecord(entry['lastMessage']) ? entry['lastMessage'] : null,
+    lastActivity: values.numberOf(entry['lastActivity']) ?? 0,
+    lastMessage: values.isRecord(entry['lastMessage']) ? entry['lastMessage'] : null,
   };
 }
 
 function toMessage({ auth, entry }: { auth: NextcloudAuthProps; entry: Record<string, unknown> }): TalkMessage {
-  const id = numberOf(entry['id']) ?? 0;
-  const conversation = textOf(entry['token']) ?? '';
-  const systemMessage = textOf(entry['systemMessage']) ?? '';
+  const id = values.numberOf(entry['id']) ?? 0;
+  const conversation = values.textOf(entry['token']) ?? '';
+  const systemMessage = values.textOf(entry['systemMessage']) ?? '';
   const parent = entry['parent'];
   return {
     id,
     conversation,
-    actorType: textOf(entry['actorType']) ?? '',
-    actorId: textOf(entry['actorId']) ?? '',
-    actorDisplayName: textOf(entry['actorDisplayName']) ?? '',
-    timestamp: isoFromSeconds(numberOf(entry['timestamp']) ?? 0),
-    messageType: textOf(entry['messageType']) ?? '',
+    actorType: values.textOf(entry['actorType']) ?? '',
+    actorId: values.textOf(entry['actorId']) ?? '',
+    actorDisplayName: values.textOf(entry['actorDisplayName']) ?? '',
+    timestamp: isoFromSeconds(values.numberOf(entry['timestamp']) ?? 0),
+    messageType: values.textOf(entry['messageType']) ?? '',
     systemMessage,
     isSystemMessage: systemMessage.length > 0,
     message: resolvePlaceholders(entry),
-    parent: isRecord(parent) ? toParent(parent) : null,
+    parent: values.isRecord(parent) ? toParent(parent) : null,
     url: nextcloudClient.webUrl(auth, `/index.php/call/${encodeURIComponent(conversation)}#message_${id}`),
   };
 }
 
 function toParent(parent: Record<string, unknown>): TalkParent {
   return {
-    id: numberOf(parent['id']) ?? 0,
+    id: values.numberOf(parent['id']) ?? 0,
     deleted: parent['deleted'] === true,
-    actorDisplayName: textOf(parent['actorDisplayName']) ?? null,
+    actorDisplayName: values.textOf(parent['actorDisplayName']) ?? null,
     message: parent['deleted'] === true ? null : shorten(resolvePlaceholders(parent)),
   };
 }
 
 function resolvePlaceholders(entry: Record<string, unknown>): string {
-  const message = textOf(entry['message']) ?? '';
-  const parameters = isRecord(entry['messageParameters']) ? entry['messageParameters'] : {};
+  const message = values.textOf(entry['message']) ?? '';
+  const parameters = values.isRecord(entry['messageParameters']) ? entry['messageParameters'] : {};
   return message.replace(/\{([A-Za-z0-9_-]+)\}/g, (placeholder: string, key: string) => {
     const parameter = parameters[key];
-    const name = isRecord(parameter) ? textOf(parameter['name']) : undefined;
+    const name = values.isRecord(parameter) ? values.textOf(parameter['name']) : undefined;
     if (name === undefined) {
       return placeholder;
     }
@@ -162,17 +163,8 @@ function isoFromSeconds(seconds: number): string | null {
   return seconds > 0 ? new Date(seconds * 1000).toISOString() : null;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
-function textOf(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined;
-}
 
-function numberOf(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
 
 const ROOM_BASE = '/apps/spreed/api/v4';
 const CHAT_BASE = '/apps/spreed/api/v1';

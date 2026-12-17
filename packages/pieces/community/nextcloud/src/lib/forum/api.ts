@@ -1,4 +1,5 @@
 import { NextcloudApiError, NextcloudAuthProps, nextcloudClient } from '../common/client';
+import { values } from '../common/values';
 
 export const forumApi = {
   listCategories,
@@ -14,27 +15,27 @@ export const forumApi = {
 
 async function listCategories(auth: NextcloudAuthProps): Promise<ForumCategory[]> {
   const data = await call({ auth, method: 'GET', path: '/categories' });
-  const headers = (Array.isArray(data) ? data : []).filter(isRecord);
+  const headers = (Array.isArray(data) ? data : []).filter(values.isRecord);
   return headers.flatMap((header) =>
-    (Array.isArray(header['categories']) ? header['categories'] : []).filter(isRecord).map((entry) => toCategory({ entry, header })),
+    (Array.isArray(header['categories']) ? header['categories'] : []).filter(values.isRecord).map((entry) => toCategory({ entry, header })),
   );
 }
 
 async function listThreads({ auth, category, limit }: { auth: NextcloudAuthProps; category: number | undefined; limit: number }): Promise<ForumThread[]> {
   if (category !== undefined) {
     const data = await call({ auth, method: 'GET', path: `/categories/${category}/threads`, query: { page: 1, perPage: CATEGORY_PAGE_SIZE } });
-    const threads = isRecord(data) && Array.isArray(data['threads']) ? data['threads'] : [];
-    return byActivity(threads.filter(isRecord).map((entry) => toThread(entry))).slice(0, limit);
+    const threads = values.isRecord(data) && Array.isArray(data['threads']) ? data['threads'] : [];
+    return byActivity(threads.filter(values.isRecord).map((entry) => toThread(entry))).slice(0, limit);
   }
   const [categories, data] = await Promise.all([listCategories(auth), call({ auth, method: 'GET', path: '/threads', query: { limit: ALL_THREADS_LIMIT } })]);
   const visible = new Set(categories.map((entry) => entry.id));
-  const threads = (Array.isArray(data) ? data : []).filter(isRecord).map((entry) => toThread(entry));
+  const threads = (Array.isArray(data) ? data : []).filter(values.isRecord).map((entry) => toThread(entry));
   return byActivity(threads.filter((thread) => !thread.isHidden && visible.has(thread.categoryId))).slice(0, limit);
 }
 
 async function getThread({ auth, thread }: { auth: NextcloudAuthProps; thread: number }): Promise<ForumThread> {
   const data = await call({ auth, method: 'GET', path: `/threads/${thread}`, query: { incrementView: '0' } });
-  if (!isRecord(data)) {
+  if (!values.isRecord(data)) {
     throw new NextcloudApiError({ status: 0, message: 'The Forum app did not return the thread.' });
   }
   return toThread(data);
@@ -52,7 +53,7 @@ async function createReply({ auth, thread, content, parentPostId }: { auth: Next
     path: '/posts',
     body: { threadId: thread, content, ...(parentPostId === undefined ? {} : { parentPostId }) },
   });
-  if (!isRecord(data)) {
+  if (!values.isRecord(data)) {
     throw new NextcloudApiError({ status: 0, message: 'The Forum app did not return the new post.' });
   }
   return toPost(data);
@@ -91,16 +92,16 @@ function categoryId(value: unknown): number {
 
 async function collectPosts({ auth, thread, limit, page, found }: { auth: NextcloudAuthProps; thread: number; limit: number; page: number; found: ForumPost[] }): Promise<ForumPost[]> {
   const data = await call({ auth, method: 'GET', path: `/threads/${thread}/posts`, query: { page, perPage: PAGE_SIZE } });
-  if (!isRecord(data)) {
+  if (!values.isRecord(data)) {
     return found;
   }
-  const first = page === 1 && isRecord(data['firstPost']) ? [data['firstPost']] : [];
+  const first = page === 1 && values.isRecord(data['firstPost']) ? [data['firstPost']] : [];
   const replies = Array.isArray(data['replies']) ? data['replies'] : [];
   const nested = Array.isArray(data['nestedReplies']) ? data['nestedReplies'] : [];
-  const posts = [...first, ...replies, ...nested].filter(isRecord).filter((entry) => isNilValue(entry['deletedAt'])).map((entry) => toPost(entry));
+  const posts = [...first, ...replies, ...nested].filter(values.isRecord).filter((entry) => isNilValue(entry['deletedAt'])).map((entry) => toPost(entry));
   const all = [...found, ...posts];
-  const pagination = isRecord(data['pagination']) ? data['pagination'] : {};
-  const totalPages = numberOf(pagination['totalPages']) ?? 1;
+  const pagination = values.isRecord(data['pagination']) ? data['pagination'] : {};
+  const totalPages = values.numberOf(pagination['totalPages']) ?? 1;
   if (all.length >= limit || page >= totalPages || page >= MAX_PAGES) {
     return all;
   }
@@ -132,51 +133,51 @@ async function explainMissing({ auth, original }: { auth: NextcloudAuthProps; or
 
 function toCategory({ entry, header }: { entry: Record<string, unknown>; header: Record<string, unknown> }): ForumCategory {
   return {
-    id: numberOf(entry['id']) ?? 0,
-    name: textOf(entry['name']) ?? '',
-    description: textOf(entry['description']) ?? '',
-    slug: textOf(entry['slug']) ?? '',
-    parentId: numberOf(entry['parentId']) ?? null,
-    group: textOf(header['name']) ?? '',
-    threadCount: numberOf(entry['threadCount']) ?? 0,
-    postCount: numberOf(entry['postCount']) ?? 0,
+    id: values.numberOf(entry['id']) ?? 0,
+    name: values.textOf(entry['name']) ?? '',
+    description: values.textOf(entry['description']) ?? '',
+    slug: values.textOf(entry['slug']) ?? '',
+    parentId: values.numberOf(entry['parentId']) ?? null,
+    group: values.textOf(header['name']) ?? '',
+    threadCount: values.numberOf(entry['threadCount']) ?? 0,
+    postCount: values.numberOf(entry['postCount']) ?? 0,
   };
 }
 
 function toThread(entry: Record<string, unknown>): ForumThread {
-  const createdAt = numberOf(entry['createdAt']) ?? 0;
-  const lastReplyAt = numberOf(entry['lastReplyAt']);
-  const lastReply = isRecord(entry['lastReply']) ? entry['lastReply'] : undefined;
+  const createdAt = values.numberOf(entry['createdAt']) ?? 0;
+  const lastReplyAt = values.numberOf(entry['lastReplyAt']);
+  const lastReply = values.isRecord(entry['lastReply']) ? entry['lastReply'] : undefined;
   return {
-    id: numberOf(entry['id']) ?? 0,
-    title: textOf(entry['title']) ?? '',
-    slug: textOf(entry['slug']) ?? '',
-    categoryId: numberOf(entry['categoryId']) ?? 0,
-    categoryName: textOf(entry['categoryName']) ?? null,
-    authorId: textOf(entry['authorId']) ?? '',
-    author: displayName({ author: entry['author'], fallback: textOf(entry['authorId']) ?? '' }),
-    postCount: numberOf(entry['postCount']) ?? 0,
-    viewCount: numberOf(entry['viewCount']) ?? 0,
+    id: values.numberOf(entry['id']) ?? 0,
+    title: values.textOf(entry['title']) ?? '',
+    slug: values.textOf(entry['slug']) ?? '',
+    categoryId: values.numberOf(entry['categoryId']) ?? 0,
+    categoryName: values.textOf(entry['categoryName']) ?? null,
+    authorId: values.textOf(entry['authorId']) ?? '',
+    author: displayName({ author: entry['author'], fallback: values.textOf(entry['authorId']) ?? '' }),
+    postCount: values.numberOf(entry['postCount']) ?? 0,
+    viewCount: values.numberOf(entry['viewCount']) ?? 0,
     isPinned: entry['isPinned'] === true,
     isLocked: entry['isLocked'] === true,
     isHidden: entry['isHidden'] === true,
     createdAt,
     lastActivity: lastReplyAt ?? createdAt,
-    lastReplyAuthor: lastReply === undefined ? null : displayName({ author: lastReply['author'], fallback: textOf(entry['lastReplyAuthorId']) ?? '' }),
+    lastReplyAuthor: lastReply === undefined ? null : displayName({ author: lastReply['author'], fallback: values.textOf(entry['lastReplyAuthorId']) ?? '' }),
   };
 }
 
 function toPost(entry: Record<string, unknown>): ForumPost {
-  const raw = textOf(entry['contentRaw']) ?? textOf(entry['content']) ?? '';
+  const raw = values.textOf(entry['contentRaw']) ?? values.textOf(entry['content']) ?? '';
   return {
-    id: numberOf(entry['id']) ?? 0,
-    threadId: numberOf(entry['threadId']) ?? 0,
-    authorId: textOf(entry['authorId']) ?? '',
-    author: displayName({ author: entry['author'], fallback: textOf(entry['authorId']) ?? '' }),
-    createdAt: numberOf(entry['createdAt']) ?? 0,
+    id: values.numberOf(entry['id']) ?? 0,
+    threadId: values.numberOf(entry['threadId']) ?? 0,
+    authorId: values.textOf(entry['authorId']) ?? '',
+    author: displayName({ author: entry['author'], fallback: values.textOf(entry['authorId']) ?? '' }),
+    createdAt: values.numberOf(entry['createdAt']) ?? 0,
     isFirstPost: entry['isFirstPost'] === true,
     isEdited: entry['isEdited'] === true,
-    parentPostId: numberOf(entry['parentPostId']) ?? null,
+    parentPostId: values.numberOf(entry['parentPostId']) ?? null,
     content: plainText(raw),
   };
 }
@@ -189,8 +190,8 @@ function plainText(bbcode: string): string {
 }
 
 function displayName({ author, fallback }: { author: unknown; fallback: string }): string {
-  if (isRecord(author)) {
-    return textOf(author['displayName']) ?? textOf(author['userId']) ?? fallback;
+  if (values.isRecord(author)) {
+    return values.textOf(author['displayName']) ?? values.textOf(author['userId']) ?? fallback;
   }
   return fallback;
 }
@@ -215,17 +216,8 @@ function isNilValue(value: unknown): boolean {
   return value === null || value === undefined;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
-function textOf(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined;
-}
 
-function numberOf(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
 
 const FORUM_BASE = '/apps/forum/api';
 const ALL_THREADS_LIMIT = 200;
