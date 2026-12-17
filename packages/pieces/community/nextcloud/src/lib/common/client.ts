@@ -89,7 +89,9 @@ async function send({ auth, method, url, query, headers, body, responseType, tim
     });
     const responseHeaders = headerMap(response.headers);
     if (response.status < 200 || response.status >= 300) {
-      const text = await response.text().catch(() => '');
+      const text = await readCapped({ response, maxBytes: MAX_ERROR_BODY_BYTES })
+        .then((captured) => UTF8.decode(captured.data))
+        .catch(() => '');
       throw new NextcloudApiError({ status: response.status, message: describeFailure({ status: response.status, text, headers: responseHeaders }) });
     }
     return { status: response.status, headers: responseHeaders, body: await readBody({ response, responseType, maxBytes }) };
@@ -118,10 +120,18 @@ async function readBody({ response, responseType, maxBytes }: { response: Respon
   if (response.status === 204) {
     return undefined;
   }
-  if (responseType === 'buffer') {
-    return isNil(maxBytes) ? Buffer.from(await response.arrayBuffer()) : readLimited({ response, maxBytes });
+  const limit = maxBytes ?? DEFAULT_BODY_BYTES;
+  const captured = await readCapped({ response, maxBytes: limit });
+  if (responseType === 'buffer' && !isNil(maxBytes)) {
+    return captured.data;
   }
-  const text = await response.text();
+  if (captured.overflow) {
+    throw new NextcloudApiError({ status: response.status, message: `Nextcloud answered with more than ${formatBytes(limit)}, which is more than this step reads.` });
+  }
+  if (responseType === 'buffer') {
+    return captured.data;
+  }
+  const text = UTF8.decode(captured.data);
   if (responseType === 'text') {
     return text;
   }
@@ -135,9 +145,9 @@ async function readBody({ response, responseType, maxBytes }: { response: Respon
   }
 }
 
-async function readLimited({ response, maxBytes }: { response: Response; maxBytes: number }): Promise<Buffer> {
+async function readCapped({ response, maxBytes }: { response: Response; maxBytes: number }): Promise<{ data: Buffer; overflow: boolean }> {
   if (isNil(response.body)) {
-    return Buffer.alloc(0);
+    return { data: Buffer.alloc(0), overflow: false };
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -145,13 +155,17 @@ async function readLimited({ response, maxBytes }: { response: Response; maxByte
   while (total <= maxBytes) {
     const { done, value } = await reader.read();
     if (done) {
-      return Buffer.concat(chunks);
+      return { data: Buffer.concat(chunks), overflow: false };
     }
     chunks.push(value);
     total += value.byteLength;
   }
   await reader.cancel().catch(() => undefined);
-  return Buffer.concat(chunks).subarray(0, maxBytes + 1);
+  return { data: Buffer.concat(chunks).subarray(0, maxBytes + 1), overflow: true };
+}
+
+function formatBytes(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${Math.round(bytes / 1024 / 1024)} MB` : `${Math.round(bytes / 1024)} KB`;
 }
 
 async function userId(auth: NextcloudAuthProps): Promise<string> {
@@ -259,6 +273,9 @@ function jsonMessage(text: string): string | undefined {
 }
 
 const REQUEST_TIMEOUT_MS = 120_000;
+const DEFAULT_BODY_BYTES = 20 * 1024 * 1024;
+const MAX_ERROR_BODY_BYTES = 64 * 1024;
+const UTF8 = new TextDecoder('utf-8');
 const STATUS_HINTS: Record<number, string> = {
   401: 'Nextcloud refused the login. Check the user name and the app password in your connection; the connection is not retried automatically',
   403: 'Your Nextcloud account is not allowed to do this',

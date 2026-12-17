@@ -89,6 +89,23 @@ describe('nextcloudClient', () => {
     await expect(nextcloudClient.ocs({ auth: props, method: 'GET', path: '/cloud/user' })).rejects.toThrow('(302)');
     expect(requests).toHaveLength(1);
   });
+
+  it('stops reading an endless error body and still reports the status', async () => {
+    mockFetch(() => new Response(endless(), { status: 500 }));
+    await expect(nextcloudClient.ocs({ auth: props, method: 'GET', path: '/cloud/user' })).rejects.toThrow('(500)');
+  });
+
+  it('refuses a text or JSON answer above its size limit instead of reading it all', async () => {
+    mockFetch(() => new Response(endless(), { status: 200 }));
+    await expect(nextcloudClient.send({ auth: props, method: 'GET', url: SERVER, responseType: 'text', maxBytes: 1024 })).rejects.toThrow('more than 1 KB');
+    await expect(nextcloudClient.ocs({ auth: props, method: 'GET', path: '/cloud/user' })).rejects.toThrow('more than 20 MB');
+  });
+
+  it('hands a capped download back one byte over the limit so the caller can tell', async () => {
+    mockFetch(() => new Response(endless(), { status: 200 }));
+    const response = await nextcloudClient.send({ auth: props, method: 'GET', url: SERVER, responseType: 'buffer', maxBytes: 100 });
+    expect(Buffer.isBuffer(response.body) ? response.body.length : -1).toBe(101);
+  });
 });
 
 describe('nextcloudAuth', () => {
@@ -110,3 +127,12 @@ describe('nextcloudAuth', () => {
     expect(requests).toHaveLength(1);
   });
 });
+
+function endless(): ReadableStream<Uint8Array> {
+  const chunk = new Uint8Array(64 * 1024).fill(120);
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.enqueue(chunk);
+    },
+  });
+}
