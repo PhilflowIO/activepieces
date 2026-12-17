@@ -276,6 +276,20 @@ describe('update_card', () => {
     expect(bodyOf(requests.find((request) => request.method === 'PUT'))).toMatchObject({ duedate: null, done: null, title: 'Card 131' });
   });
 
+  it('keeps the description for an empty or blank value and empties it only on Remove Description', async () => {
+    const requests = route({
+      [`GET ${DECK}/boards/27/stacks`]: () => json(JSON.parse(stacks([{ stack: 99, cards: [card(131)] }]))),
+      [`GET ${DECK}/boards/27/stacks/99/cards/131`]: () => json(card(131)),
+      [`PUT ${DECK}/boards/27/stacks/99/cards/131`]: (request) => json({ ...card(131), ...bodyOf(request) }),
+    });
+    await run(updateCardAction, { board: 27, card: 131, description: '' });
+    await run(updateCardAction, { board: 27, card: 131, description: '  \n ' });
+    await run(updateCardAction, { board: 27, card: 131, clearDescription: true });
+    const sent = requests.filter((request) => request.method === 'PUT').map((request) => bodyOf(request)['description']);
+    expect(sent).toEqual(['Text 131', 'Text 131', '']);
+    await expect(run(updateCardAction, { board: 27, card: 131, description: 'New', clearDescription: true })).rejects.toThrow('not both');
+  });
+
   it('keeps an existing done date when marking done again', async () => {
     const requests = route({
       [`GET ${DECK}/boards/27/stacks`]: () => json(JSON.parse(stacks([{ stack: 99, cards: [card(131)] }]))),
