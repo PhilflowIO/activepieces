@@ -282,6 +282,45 @@ describe('upload file', () => {
     expect(deleted[0].url.pathname).toMatch(/^\/remote.php\/dav\/uploads\//);
   });
 
+  function assembly({ move, landedSize }: { move: () => Response; landedSize: number | undefined }) {
+    let moved = false;
+    return mockFetch((request) => {
+      if (isUser(request)) {
+        return userReply();
+      }
+      if (request.method === 'PROPFIND') {
+        return moved && landedSize !== undefined
+          ? reply({ status: 207, body: listing([{ href: `${DAV_ROOT}/big.bin`, id: 91, size: landedSize, type: 'application/octet-stream' }]) })
+          : reply({ status: 404, body: '' });
+      }
+      if (request.method === 'MOVE') {
+        moved = true;
+        return move();
+      }
+      return reply({ status: 201 });
+    });
+  }
+  const BIG = 11 * 1024 * 1024;
+
+  it('reports success when MOVE fails but the assembled file is there with the expected size', async () => {
+    const requests = assembly({ move: () => reply({ status: 504, body: '' }), landedSize: BIG });
+    const result = await run(uploadFileAction, { file: { filename: 'big.bin', data: Buffer.alloc(BIG) } });
+    expect(result).toMatchObject({ fileId: '91', chunked: true });
+    expect(requests.some((request) => request.method === 'DELETE')).toBe(false);
+  });
+
+  it('cleans up and reports the MOVE error when the file did not arrive complete', async () => {
+    const requests = assembly({ move: () => reply({ status: 504, body: '' }), landedSize: 1024 });
+    await expect(run(uploadFileAction, { file: { filename: 'big.bin', data: Buffer.alloc(BIG) } })).rejects.toThrow('(504)');
+    expect(requests.filter((request) => request.method === 'DELETE')).toHaveLength(1);
+  });
+
+  it('sends nothing more after the login is refused during MOVE', async () => {
+    const requests = assembly({ move: () => reply({ status: 401, body: '' }), landedSize: BIG });
+    await expect(run(uploadFileAction, { file: { filename: 'big.bin', data: Buffer.alloc(BIG) } })).rejects.toThrow('(401)');
+    expect(requests.map((request) => request.method).slice(-1)).toEqual(['MOVE']);
+  });
+
   it('wants exactly one of file and text, and a single file name', async () => {
     mockFetch(() => userReply());
     await expect(run(uploadFileAction, { fileName: 'a.txt' })).rejects.toThrow('Set File or Text');

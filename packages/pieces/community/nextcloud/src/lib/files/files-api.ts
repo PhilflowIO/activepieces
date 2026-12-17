@@ -63,7 +63,7 @@ async function upload({ auth, user, folder, fileName, data, contentType, overwri
   const chunked = data.length > CHUNK_SIZE;
   try {
     const headerId = chunked
-      ? await uploadChunked({ auth, user, target, data, overwrite })
+      ? await uploadChunked({ auth, user, target, data, overwrite, previousEtag: existing?.etag })
       : await uploadSimple({ auth, user, target, data, contentType, overwrite });
     const fileId = headerId ?? (await filesDav.stat({ auth, user, path: target }))?.fileId;
     return {
@@ -95,7 +95,7 @@ async function uploadSimple({ auth, user, target, data, contentType, overwrite }
   return filesDav.fileIdFromHeader(response.headers['oc-fileid']);
 }
 
-async function uploadChunked({ auth, user, target, data, overwrite }: { auth: NextcloudAuthProps; user: string; target: string; data: Buffer; overwrite: boolean }): Promise<string | undefined> {
+async function uploadChunked({ auth, user, target, data, overwrite, previousEtag }: ChunkedParams): Promise<string | undefined> {
   const uploadUrl = `${nextcloudClient.serverUrl(auth)}/remote.php/dav/uploads/${encodeURIComponent(user)}/raven-${randomUUID()}`;
   const destination = nextcloudClient.davFilesUrl({ auth, user, path: target });
   const headers = { Destination: destination, 'OC-Total-Length': String(data.length) };
@@ -112,18 +112,43 @@ async function uploadChunked({ auth, user, target, data, overwrite }: { auth: Ne
         responseType: 'text',
       });
     }
+  } catch (error) {
+    await discardUpload({ auth, uploadUrl, error });
+    throw error;
+  }
+  try {
     const moved = await nextcloudClient.send({
       auth,
       method: 'MOVE',
       url: `${uploadUrl}/.file`,
       headers: { ...headers, Overwrite: overwrite ? 'T' : 'F' },
       responseType: 'text',
+      timeoutMs: ASSEMBLY_TIMEOUT_MS,
     });
     return filesDav.fileIdFromHeader(moved.headers['oc-fileid']);
   } catch (error) {
-    await nextcloudClient.send({ auth, method: 'DELETE', url: uploadUrl, responseType: 'text' }).catch(() => undefined);
+    if (isRefusedLogin(error)) {
+      throw error;
+    }
+    const conflict = error instanceof NextcloudApiError && error.status === 412;
+    const landed = conflict ? undefined : await filesDav.stat({ auth, user, path: target }).catch(() => undefined);
+    if (!isNil(landed) && landed.type === 'file' && landed.size === data.length && (isNil(previousEtag) || landed.etag !== previousEtag)) {
+      return landed.fileId;
+    }
+    await discardUpload({ auth, uploadUrl, error });
     throw error;
   }
+}
+
+async function discardUpload({ auth, uploadUrl, error }: { auth: NextcloudAuthProps; uploadUrl: string; error: unknown }): Promise<void> {
+  if (isRefusedLogin(error)) {
+    return;
+  }
+  await nextcloudClient.send({ auth, method: 'DELETE', url: uploadUrl, responseType: 'text' }).catch(() => undefined);
+}
+
+function isRefusedLogin(error: unknown): boolean {
+  return error instanceof NextcloudApiError && error.status === 401;
 }
 
 async function createFolder({ auth, user, path, createParents }: { auth: NextcloudAuthProps; user: string; path: string; createParents: boolean }): Promise<FolderResult> {
@@ -251,6 +276,7 @@ function toBuffer(body: unknown): Buffer {
 
 
 const CHUNK_SIZE = 10 * 1024 * 1024;
+const ASSEMBLY_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_TEXT_BYTES = 1024 * 1024;
 const MAX_BINARY_BYTES = 100 * 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -297,6 +323,15 @@ type UploadParams = {
   data: Buffer;
   contentType: string | undefined;
   overwrite: boolean;
+};
+
+type ChunkedParams = {
+  auth: NextcloudAuthProps;
+  user: string;
+  target: string;
+  data: Buffer;
+  overwrite: boolean;
+  previousEtag: string | undefined;
 };
 
 type ShareParams = {

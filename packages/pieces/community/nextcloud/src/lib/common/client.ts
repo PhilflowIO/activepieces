@@ -69,7 +69,7 @@ async function rest({ auth, method, path, query, body, headers }: RestParams): P
   return response;
 }
 
-async function send({ auth, method, url, query, headers, body, responseType }: SendParams): Promise<RawResponse> {
+async function send({ auth, method, url, query, headers, body, responseType, timeoutMs }: SendParams): Promise<RawResponse> {
   const target = new URL(url);
   for (const [key, value] of Object.entries(query ?? {})) {
     if (!isNil(value)) {
@@ -77,7 +77,8 @@ async function send({ auth, method, url, query, headers, body, responseType }: S
     }
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const limit = timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const timer = setTimeout(() => controller.abort(), limit);
   try {
     const response = await fetch(target.toString(), {
       method,
@@ -97,7 +98,7 @@ async function send({ auth, method, url, query, headers, body, responseType }: S
       throw error;
     }
     if (error instanceof Error && error.name === 'AbortError') {
-      throw new NextcloudApiError({ status: 0, message: `Nextcloud did not answer within ${REQUEST_TIMEOUT_MS / 1000} seconds.` });
+      throw new NextcloudApiError({ status: 0, message: `Nextcloud did not answer within ${limit / 1000} seconds.` });
     }
     throw new NextcloudApiError({ status: 0, message: `Nextcloud could not be reached: ${error instanceof Error ? error.message : String(error)}` });
   } finally {
@@ -284,6 +285,7 @@ type SendParams = {
   headers?: Record<string, string>;
   body?: string | Buffer | Uint8Array;
   responseType: ResponseKind;
+  timeoutMs?: number;
 };
 
 export type RawResponse = {
