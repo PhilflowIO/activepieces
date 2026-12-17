@@ -112,6 +112,12 @@ describe('list_forum_threads', () => {
     });
   });
 
+  it('sends only one request when the login is refused while listing all threads', async () => {
+    const recorded = mockFetch(() => reply({ status: 401, body: '' }));
+    await expect(run(listForumThreadsAction, { limit: 5 })).rejects.toThrow('(401)');
+    expect(recorded).toHaveLength(1);
+  });
+
   it('uses the category route when a category is chosen', async () => {
     const recorded = mockFetch(() => reply({ body: ocsBody({ threads: [thread(1), thread(3)], pagination: { page: 1, perPage: 100, total: 2, totalPages: 1 } }) }));
     const result = await run(listForumThreadsAction, { category: 1 });

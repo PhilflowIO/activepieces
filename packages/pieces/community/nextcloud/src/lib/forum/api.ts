@@ -27,7 +27,8 @@ async function listThreads({ auth, category, limit }: { auth: NextcloudAuthProps
     const threads = values.isRecord(data) && Array.isArray(data['threads']) ? data['threads'] : [];
     return byActivity(threads.filter(values.isRecord).map((entry) => toThread(entry))).slice(0, limit);
   }
-  const [categories, data] = await Promise.all([listCategories(auth), call({ auth, method: 'GET', path: '/threads', query: { limit: ALL_THREADS_LIMIT } })]);
+  const categories = await listCategories(auth);
+  const data = await call({ auth, method: 'GET', path: '/threads', query: { limit: ALL_THREADS_LIMIT } });
   const visible = new Set(categories.map((entry) => entry.id));
   const threads = (Array.isArray(data) ? data : []).filter(values.isRecord).map((entry) => toThread(entry));
   return byActivity(threads.filter((thread) => !thread.isHidden && visible.has(thread.categoryId))).slice(0, limit);
