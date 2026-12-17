@@ -1,6 +1,6 @@
-import { Store, TriggerStrategy, createTrigger, isNil } from '@activepieces/pieces-framework';
+import { Property, Store, TriggerStrategy, createTrigger, isNil } from '@activepieces/pieces-framework';
 import { nextcloudAuth, nextcloudConnection } from '../../auth';
-import { NextcloudAuthProps } from '../../common/client';
+import { NextcloudAuthProps, nextcloudClient } from '../../common/client';
 import { pollingGuard } from '../../common/polling-guard';
 import { values } from '../../common/values';
 import { TalkMessage, talkApi } from '../api';
@@ -14,11 +14,17 @@ export const newTalkMessageTrigger = createTrigger({
   description: 'Triggers when someone writes a new message in a Talk conversation.',
   aiMetadata: {
     description:
-      'Read-only polling. Fires once for each chat message written in the chosen Talk conversation since the last poll, oldest first, including the connected user\'s own messages. System messages such as joins and calls do not fire it. Polling does not move the read marker and does not clear notifications. Each event carries the message ID as id.',
+      'Read-only polling. Fires once for each chat message written in the chosen Talk conversation since the last poll, oldest first. Messages written by the connected user are skipped unless Ignore My Own Messages is turned off, so a flow that answers in the same conversation does not trigger itself. System messages such as joins and calls do not fire it. Polling does not move the read marker and does not clear notifications. Each event carries the message ID as id.',
   },
   type: TriggerStrategy.POLLING,
   props: {
     conversation: talkProps.conversation(),
+    ignoreOwnMessages: Property.Checkbox({
+      displayName: 'Ignore My Own Messages',
+      description: 'Skip messages written by the connected user, so a flow that replies here does not trigger itself.',
+      required: false,
+      defaultValue: true,
+    }),
   },
   sampleData: {
     id: 6490,
@@ -57,6 +63,7 @@ export const newTalkMessageTrigger = createTrigger({
       store,
       request: async () => {
         await talkApi.requireTalk(connection);
+        await pollingGuard.userId({ auth: connection, store, refresh: true });
         const highestId = await talkApi.latestMessageId({ auth: connection, conversation });
         await store.put(STATE_KEY, { highestId });
       },
@@ -67,18 +74,21 @@ export const newTalkMessageTrigger = createTrigger({
   },
   async run({ auth, propsValue, store }) {
     const conversation = talkApi.token(propsValue.conversation);
-    return pollingGuard.guarded({ store, request: () => poll({ auth: nextcloudConnection.toProps(auth), conversation, store }) });
+    const ignoreOwn = propsValue.ignoreOwnMessages !== false;
+    return pollingGuard.guarded({ store, request: () => poll({ auth: nextcloudConnection.toProps(auth), conversation, ignoreOwn, store }) });
   },
   async test({ auth, propsValue }) {
-    const messages = await talkApi.history({ auth: nextcloudConnection.toProps(auth), conversation: talkApi.token(propsValue.conversation), limit: TEST_WINDOW });
+    const connection = nextcloudConnection.toProps(auth);
+    const self = propsValue.ignoreOwnMessages === false ? undefined : await nextcloudClient.userId(connection);
+    const messages = await talkApi.history({ auth: connection, conversation: talkApi.token(propsValue.conversation), limit: TEST_WINDOW });
     return messages
-      .filter((message) => !message.isSystemMessage)
+      .filter((message) => !message.isSystemMessage && !isOwn({ message, self }))
       .sort((left, right) => right.id - left.id)
       .slice(0, TEST_ITEMS);
   },
 });
 
-async function poll({ auth, conversation, store }: { auth: NextcloudAuthProps; conversation: string; store: Store }): Promise<TalkMessage[]> {
+async function poll({ auth, conversation, ignoreOwn, store }: { auth: NextcloudAuthProps; conversation: string; ignoreOwn: boolean; store: Store }): Promise<TalkMessage[]> {
   const known = highestIdOf(await store.get<unknown>(STATE_KEY));
   if (isNil(known)) {
     await store.put(STATE_KEY, { highestId: await talkApi.latestMessageId({ auth, conversation }) });
@@ -87,7 +97,13 @@ async function poll({ auth, conversation, store }: { auth: NextcloudAuthProps; c
   const messages = await talkApi.messagesAfter({ auth, conversation, lastKnownMessageId: known, limit: POLL_LIMIT });
   const highestId = messages.reduce((highest, message) => Math.max(highest, message.id), known);
   await store.put(STATE_KEY, { highestId });
-  return messages.filter((message) => !message.isSystemMessage && message.id > known);
+  const fresh = messages.filter((message) => !message.isSystemMessage && message.id > known);
+  const self = ignoreOwn && fresh.length > 0 ? await pollingGuard.userId({ auth, store, refresh: false }) : undefined;
+  return fresh.filter((message) => !isOwn({ message, self }));
+}
+
+function isOwn({ message, self }: { message: TalkMessage; self: string | undefined }): boolean {
+  return !isNil(self) && message.actorType === 'users' && message.actorId === self;
 }
 
 function highestIdOf(state: unknown): number | undefined {

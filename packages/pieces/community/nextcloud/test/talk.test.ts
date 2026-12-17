@@ -43,6 +43,10 @@ function message(id: number, overrides: Record<string, unknown> = {}) {
   };
 }
 
+function asUser({ id, handler }: { id: string; handler: (request: RecordedRequest) => Response }): (request: RecordedRequest) => Response {
+  return (request) => (request.url.pathname.endsWith('/cloud/user') ? reply({ body: ocsBody({ id }) }) : handler(request));
+}
+
 function chatRequests(recorded: RecordedRequest[]) {
   return recorded.filter((request) => request.url.pathname.includes('/apps/spreed/api/v1/chat/'));
 }
@@ -175,16 +179,17 @@ describe('conversation dropdown', () => {
 
 describe('new_talk_message', () => {
   it('remembers the latest message on enable without reading new ones', async () => {
-    const recorded = mockFetch((request) => (request.url.pathname.endsWith('/cloud/capabilities') ? reply({ body: CAPABILITIES }) : reply({ body: ocsBody([message(50)]) })));
+    const recorded = mockFetch(asUser({ id: 'anna', handler: (request) => (request.url.pathname.endsWith('/cloud/capabilities') ? reply({ body: CAPABILITIES }) : reply({ body: ocsBody([message(50)]) })) }));
     const { data, store } = memoryStore();
     await newTalkMessageTrigger.onEnable({ auth, propsValue: { conversation: 'abc123' }, store } as never);
     expect(data['new_talk_message_state']).toEqual({ highestId: 50 });
+    expect(data['nextcloud_user_id']).toBe('anna');
     expect(Object.fromEntries(chatRequests(recorded)[0].url.searchParams)).toMatchObject({ lookIntoFuture: '0', limit: '1', setReadMarker: '0' });
   });
 
   it('emits only new comments since the last known ID, oldest first, and moves past system messages', async () => {
     const recorded = mockFetch(() => reply({ body: ocsBody([message(53), message(52, { systemMessage: 'user_added', messageType: 'system' }), message(51)]) }));
-    const { data, store } = memoryStore({ new_talk_message_state: { highestId: 50 } });
+    const { data, store } = memoryStore({ new_talk_message_state: { highestId: 50 }, nextcloud_user_id: 'ben' });
     const events = await newTalkMessageTrigger.run({ auth, propsValue: { conversation: 'abc123' }, store } as never);
     const [chat] = chatRequests(recorded);
     expect(chat.method).toBe('GET');
@@ -208,8 +213,24 @@ describe('new_talk_message', () => {
   });
 
   it('tests with the latest comments, newest first', async () => {
-    mockFetch(() => reply({ body: ocsBody([message(3), message(2, { systemMessage: 'call_ended' }), message(1)]) }));
+    mockFetch(asUser({ id: 'ben', handler: () => reply({ body: ocsBody([message(3), message(2, { systemMessage: 'call_ended' }), message(1)]) }) }));
     const items = await newTalkMessageTrigger.test({ auth, propsValue: { conversation: 'abc123' } } as never);
     expect(items.map((item) => (item as { id: number }).id)).toEqual([3, 1]);
+  });
+
+  it('skips the connected user\'s own messages so a replying flow does not trigger itself', async () => {
+    mockFetch(() => reply({ body: ocsBody([message(51), message(52, { actorId: 'ben', actorDisplayName: 'Ben' }), message(53, { actorType: 'guests', actorId: 'ben' })]) }));
+    const { data, store } = memoryStore({ new_talk_message_state: { highestId: 50 }, nextcloud_user_id: 'anna' });
+    const events = await newTalkMessageTrigger.run({ auth, propsValue: { conversation: 'abc123' }, store } as never);
+    expect(events).toEqual([expect.objectContaining({ id: 52 }), expect.objectContaining({ id: 53 })]);
+    expect(data['new_talk_message_state']).toEqual({ highestId: 53 });
+  });
+
+  it('fires for own messages when Ignore My Own Messages is off, without asking for the user', async () => {
+    const recorded = mockFetch(() => reply({ body: ocsBody([message(51)]) }));
+    const { store } = memoryStore({ new_talk_message_state: { highestId: 50 } });
+    const events = await newTalkMessageTrigger.run({ auth, propsValue: { conversation: 'abc123', ignoreOwnMessages: false }, store } as never);
+    expect(events).toEqual([expect.objectContaining({ id: 51, actorId: 'anna' })]);
+    expect(recorded.filter((request) => request.url.pathname.endsWith('/cloud/user'))).toHaveLength(0);
   });
 });
