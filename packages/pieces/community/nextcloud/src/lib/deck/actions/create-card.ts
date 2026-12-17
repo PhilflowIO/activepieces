@@ -35,11 +35,12 @@ export const createCardAction = createAction({
     const assignee = typeof propsValue.assignee === 'string' ? propsValue.assignee.trim() : '';
     const duedate = deckApi.toIsoDate(propsValue.duedate);
     await deckApi.requireDeck(connection);
-    const created = await deckApi.createCard({ auth: connection, board, stack, title, description: propsValue.description, duedate });
+    const column = await deckApi.requireStack({ auth: connection, board, stack });
+    const created = await deckApi.createCard({ auth: connection, board, stack: column.id, title, description: propsValue.description, duedate });
     if (assignee.length > 0) {
       await deckApi.assignUser({ auth: connection, board, stack, card: created.id, user: assignee });
     }
     const card = assignee.length > 0 ? { ...created, assignedUsers: [assignee] } : created;
-    return deckApi.summarizeCard({ auth: connection, board, stack: undefined, card });
+    return deckApi.summarizeCard({ auth: connection, board, stack: column, card });
   },
 });

@@ -7,6 +7,7 @@ export const deckApi = {
   listBoards,
   getBoard,
   listStacks,
+  requireStack,
   locateCard,
   getCard,
   createCard,
@@ -50,6 +51,15 @@ async function listStacks({ auth, board }: { auth: NextcloudAuthProps; board: nu
     .map((entry) => parseStack(entry))
     .filter((stack): stack is DeckStack => !isNil(stack) && stack.deletedAt === 0)
     .sort((a, b) => a.order - b.order);
+}
+
+async function requireStack({ auth, board, stack }: { auth: NextcloudAuthProps; board: number; stack: number }): Promise<DeckStack> {
+  const stacks = await listStacks({ auth, board });
+  const found = stacks.find((candidate) => candidate.id === stack);
+  if (isNil(found)) {
+    throw new NextcloudApiError({ status: 404, message: `Column ${stack} does not belong to board ${board}.` });
+  }
+  return found;
 }
 
 async function locateCard({ auth, board, card }: { auth: NextcloudAuthProps; board: number; card: number }): Promise<{ stack: DeckStack; stacks: DeckStack[] }> {

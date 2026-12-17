@@ -207,6 +207,7 @@ describe('get_card', () => {
 describe('create_card', () => {
   it('creates a plain card with an ISO due date and assigns the user', async () => {
     const requests = route({
+      [`GET ${DECK}/boards/27/stacks`]: () => json(JSON.parse(stacks([]))),
       [`POST ${DECK}/boards/27/stacks/99/cards`]: () => json(card(140, { assignedUsers: [] })),
       [`PUT ${DECK}/boards/27/stacks/99/cards/140/assignUser`]: () => json({ id: 1, cardId: 140 }),
     });
@@ -225,11 +226,20 @@ describe('create_card', () => {
   });
 
   it('skips the assignment when no user is chosen and rejects a bad date before writing', async () => {
-    const requests = route({ [`POST ${DECK}/boards/27/stacks/99/cards`]: () => json(card(141, { assignedUsers: [] })) });
+    const requests = route({
+      [`GET ${DECK}/boards/27/stacks`]: () => json(JSON.parse(stacks([]))),
+      [`POST ${DECK}/boards/27/stacks/99/cards`]: () => json(card(141, { assignedUsers: [] })),
+    });
     await run(createCardAction, { board: 27, stack: 99, title: 'Plain' });
     expect(requests.filter((request) => request.url.pathname.endsWith('/assignUser'))).toHaveLength(0);
     expect(bodyOf(requests.find((request) => request.method === 'POST'))).toMatchObject({ description: '', duedate: null });
     await expect(run(createCardAction, { board: 27, stack: 99, title: 'X', duedate: 'tomorrow-ish' })).rejects.toThrow('not a valid date');
+  });
+
+  it('refuses a column of another board before writing anything', async () => {
+    const requests = route({ [`GET ${DECK}/boards/27/stacks`]: () => json(JSON.parse(stacks([]))) });
+    await expect(run(createCardAction, { board: 27, stack: 555, title: 'Elsewhere' })).rejects.toThrow('Column 555 does not belong to board 27');
+    expect(requests.filter((request) => request.method !== 'GET')).toHaveLength(0);
   });
 });
 
