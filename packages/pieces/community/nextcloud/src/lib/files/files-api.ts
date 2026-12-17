@@ -31,6 +31,7 @@ async function readFile({ auth, user, path, files }: { auth: NextcloudAuthProps;
       url,
       headers: partial ? { Range: `bytes=0-${MAX_TEXT_BYTES - 1}` } : {},
       responseType: 'buffer',
+      maxBytes: MAX_TEXT_BYTES,
     });
     const data = toBuffer(response.body);
     const truncated = partial || data.length > MAX_TEXT_BYTES;
@@ -39,15 +40,23 @@ async function readFile({ auth, user, path, files }: { auth: NextcloudAuthProps;
       kind: 'text',
       content: new TextDecoder('utf-8').decode(data.subarray(0, MAX_TEXT_BYTES)),
       truncated,
-      notice: truncated ? `Only the first ${MAX_TEXT_BYTES / 1024 / 1024} MB of ${entry.size ?? data.length} bytes are returned.` : undefined,
+      notice: truncated ? `Only the first ${MAX_TEXT_BYTES / 1024 / 1024} MB of ${isNil(entry.size) ? 'the file' : `${entry.size} bytes`} are returned.` : undefined,
     };
   }
   if (!isNil(entry.size) && entry.size > MAX_BINARY_BYTES) {
-    throw new NextcloudApiError({ status: 0, message: `${target} is larger than ${MAX_BINARY_BYTES / 1024 / 1024} MB and cannot be read in one step.` });
+    throw tooLarge(target);
   }
-  const response = await nextcloudClient.send({ auth, method: 'GET', url, responseType: 'buffer' });
-  const file = await files.write({ fileName: entry.name, data: toBuffer(response.body) });
+  const response = await nextcloudClient.send({ auth, method: 'GET', url, responseType: 'buffer', maxBytes: MAX_BINARY_BYTES });
+  const data = toBuffer(response.body);
+  if (data.length > MAX_BINARY_BYTES) {
+    throw tooLarge(target);
+  }
+  const file = await files.write({ fileName: entry.name, data });
   return { ...entry, kind: 'file', file };
+}
+
+function tooLarge(target: string): NextcloudApiError {
+  return new NextcloudApiError({ status: 0, message: `${target} is larger than ${MAX_BINARY_BYTES / 1024 / 1024} MB and cannot be read in one step.` });
 }
 
 async function upload({ auth, user, folder, fileName, data, contentType, overwrite }: UploadParams): Promise<UploadResult> {

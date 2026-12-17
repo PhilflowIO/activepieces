@@ -183,6 +183,28 @@ describe('read file', () => {
     expect(write).toHaveBeenCalledWith({ fileName: 'a.pdf', data: Buffer.from('PDF') });
   });
 
+  it('stops reading a binary file of unknown size once it passes 100 MB and refuses it', async () => {
+    const chunk = new Uint8Array(4 * 1024 * 1024);
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(chunk);
+      },
+    });
+    const unknownSize = `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:response><d:href>${DAV_ROOT}/a.bin</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontenttype>application/octet-stream</d:getcontenttype><oc:fileid>8</oc:fileid></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`;
+    mockFetch((request) => {
+      if (isUser(request)) {
+        return userReply();
+      }
+      return request.method === 'PROPFIND' ? reply({ status: 207, body: unknownSize }) : new Response(endless, { status: 200 });
+    });
+    const write = vi.fn(async () => 'file://never');
+    await expect(run(readFileAction, { filePath: 'a.bin' }, { files: { write } })).rejects.toThrow('larger than 100 MB');
+    expect(write).not.toHaveBeenCalled();
+    expect(pulled).toBeLessThan(30);
+  });
+
   it('says clearly when the file does not exist', async () => {
     mockFetch((request) => (isUser(request) ? userReply() : reply({ status: 404, body: '' })));
     await expect(run(readFileAction, { filePath: 'missing.txt' })).rejects.toThrow('There is no file at /missing.txt');

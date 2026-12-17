@@ -69,7 +69,7 @@ async function rest({ auth, method, path, query, body, headers }: RestParams): P
   return response;
 }
 
-async function send({ auth, method, url, query, headers, body, responseType, timeoutMs }: SendParams): Promise<RawResponse> {
+async function send({ auth, method, url, query, headers, body, responseType, timeoutMs, maxBytes }: SendParams): Promise<RawResponse> {
   const target = new URL(url);
   for (const [key, value] of Object.entries(query ?? {})) {
     if (!isNil(value)) {
@@ -92,7 +92,7 @@ async function send({ auth, method, url, query, headers, body, responseType, tim
       const text = await response.text().catch(() => '');
       throw new NextcloudApiError({ status: response.status, message: describeFailure({ status: response.status, text, headers: responseHeaders }) });
     }
-    return { status: response.status, headers: responseHeaders, body: await readBody({ response, responseType }) };
+    return { status: response.status, headers: responseHeaders, body: await readBody({ response, responseType, maxBytes }) };
   } catch (error) {
     if (error instanceof NextcloudApiError) {
       throw error;
@@ -114,12 +114,12 @@ function headerMap(headers: Headers): Record<string, string> {
   return collected;
 }
 
-async function readBody({ response, responseType }: { response: Response; responseType: ResponseKind }): Promise<unknown> {
+async function readBody({ response, responseType, maxBytes }: { response: Response; responseType: ResponseKind; maxBytes: number | undefined }): Promise<unknown> {
   if (response.status === 204) {
     return undefined;
   }
   if (responseType === 'buffer') {
-    return Buffer.from(await response.arrayBuffer());
+    return isNil(maxBytes) ? Buffer.from(await response.arrayBuffer()) : readLimited({ response, maxBytes });
   }
   const text = await response.text();
   if (responseType === 'text') {
@@ -133,6 +133,25 @@ async function readBody({ response, responseType }: { response: Response; respon
   } catch {
     throw new NextcloudApiError({ status: response.status, message: 'Nextcloud answered with something that is not JSON. Check the Nextcloud address.' });
   }
+}
+
+async function readLimited({ response, maxBytes }: { response: Response; maxBytes: number }): Promise<Buffer> {
+  if (isNil(response.body)) {
+    return Buffer.alloc(0);
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (total <= maxBytes) {
+    const { done, value } = await reader.read();
+    if (done) {
+      return Buffer.concat(chunks);
+    }
+    chunks.push(value);
+    total += value.byteLength;
+  }
+  await reader.cancel().catch(() => undefined);
+  return Buffer.concat(chunks).subarray(0, maxBytes + 1);
 }
 
 async function userId(auth: NextcloudAuthProps): Promise<string> {
@@ -286,6 +305,7 @@ type SendParams = {
   body?: string | Buffer | Uint8Array;
   responseType: ResponseKind;
   timeoutMs?: number;
+  maxBytes?: number;
 };
 
 export type RawResponse = {
