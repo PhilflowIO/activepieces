@@ -34,7 +34,7 @@ function serverUrl(auth: NextcloudAuthProps): string {
   return trimmed;
 }
 
-function webUrl(auth: NextcloudAuthProps, path: string): string {
+function webUrl({ auth, path }: { auth: NextcloudAuthProps; path: string }): string {
   return `${serverUrl(auth)}${path.startsWith('/') ? path : `/${path}`}`;
 }
 

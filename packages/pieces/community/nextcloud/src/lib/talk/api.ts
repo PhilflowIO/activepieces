@@ -63,7 +63,7 @@ function roomSummary({ auth, room }: { auth: NextcloudAuthProps; room: TalkRoom 
     lastActivity: isoFromSeconds(room.lastActivity),
     lastMessage: last === null ? null : shorten(resolvePlaceholders(last)),
     lastMessageAuthor: last === null ? null : (values.textOf(last['actorDisplayName']) ?? null),
-    url: nextcloudClient.webUrl(auth, `/index.php/call/${encodeURIComponent(room.token)}`),
+    url: nextcloudClient.webUrl({ auth, path: `/index.php/call/${encodeURIComponent(room.token)}` }),
   };
 }
 
@@ -129,7 +129,7 @@ function toMessage({ auth, entry }: { auth: NextcloudAuthProps; entry: Record<st
     isSystemMessage: systemMessage.length > 0,
     message: resolvePlaceholders(entry),
     parent: values.isRecord(parent) ? toParent(parent) : null,
-    url: nextcloudClient.webUrl(auth, `/index.php/call/${encodeURIComponent(conversation)}#message_${id}`),
+    url: nextcloudClient.webUrl({ auth, path: `/index.php/call/${encodeURIComponent(conversation)}#message_${id}` }),
   };
 }
 

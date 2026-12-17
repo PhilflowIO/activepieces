@@ -22,7 +22,7 @@ export const listForumCategoriesAction = createAction({
     return {
       categories: categories.map((entry) => ({
         ...entry,
-        url: nextcloudClient.webUrl(connection, `/index.php/apps/forum/category/${entry.id}`),
+        url: nextcloudClient.webUrl({ auth: connection, path: `/index.php/apps/forum/category/${entry.id}` }),
       })),
     };
   },

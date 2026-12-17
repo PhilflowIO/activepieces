@@ -79,15 +79,15 @@ function parseMultistatus(xml: string): DavResource[] {
 
 function toEntry({ auth, resource }: { auth: NextcloudAuthProps; resource: DavResource }): FileEntry {
   const path = pathFromHref(resource.href);
-  const prop = (ns: string, local: string): XmlNode | undefined => resource.props.find((node) => is({ node, ns, local }));
-  const text = (ns: string, local: string): string | undefined => {
-    const value = prop(ns, local)?.text.trim();
+  const prop = ({ ns, local }: { ns: string; local: string }): XmlNode | undefined => resource.props.find((node) => is({ node, ns, local }));
+  const text = ({ ns, local }: { ns: string; local: string }): string | undefined => {
+    const value = prop({ ns, local })?.text.trim();
     return isNil(value) || value.length === 0 ? undefined : value;
   };
-  const isFolder = prop(DAV, 'resourcetype')?.children.some((node) => is({ node, ns: DAV, local: 'collection' })) ?? false;
-  const fileId = text(OC, 'fileid');
-  const size = isFolder ? toNumber(text(OC, 'size')) : toNumber(text(DAV, 'getcontentlength') ?? text(OC, 'size'));
-  const modified = text(DAV, 'getlastmodified');
+  const isFolder = prop({ ns: DAV, local: 'resourcetype' })?.children.some((node) => is({ node, ns: DAV, local: 'collection' })) ?? false;
+  const fileId = text({ ns: OC, local: 'fileid' });
+  const size = isFolder ? toNumber(text({ ns: OC, local: 'size' })) : toNumber(text({ ns: DAV, local: 'getcontentlength' }) ?? text({ ns: OC, local: 'size' }));
+  const modified = text({ ns: DAV, local: 'getlastmodified' });
   const modifiedMs = isNil(modified) ? NaN : Date.parse(modified);
   const segments = path.split('/').filter((segment) => segment.length > 0);
   return {
@@ -95,12 +95,12 @@ function toEntry({ auth, resource }: { auth: NextcloudAuthProps; resource: DavRe
     path,
     type: isFolder ? 'folder' : 'file',
     size,
-    contentType: isFolder ? undefined : text(DAV, 'getcontenttype'),
+    contentType: isFolder ? undefined : text({ ns: DAV, local: 'getcontenttype' }),
     lastModified: Number.isNaN(modifiedMs) ? undefined : new Date(modifiedMs).toISOString(),
-    etag: text(DAV, 'getetag')?.replace(/^(W\/)?"|"$/g, ''),
+    etag: text({ ns: DAV, local: 'getetag' })?.replace(/^(W\/)?"|"$/g, ''),
     fileId,
-    favorite: text(OC, 'favorite') === '1',
-    url: isNil(fileId) ? nextcloudClient.webUrl(auth, `/index.php/apps/files/?dir=${encodeURIComponent(isFolder ? path : parentOf(path))}`) : nextcloudClient.webUrl(auth, `/index.php/f/${fileId}`),
+    favorite: text({ ns: OC, local: 'favorite' }) === '1',
+    url: isNil(fileId) ? nextcloudClient.webUrl({ auth, path: `/index.php/apps/files/?dir=${encodeURIComponent(isFolder ? path : parentOf(path))}` }) : nextcloudClient.webUrl({ auth, path: `/index.php/f/${fileId}` }),
   };
 }
 

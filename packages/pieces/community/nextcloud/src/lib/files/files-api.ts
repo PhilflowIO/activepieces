@@ -71,7 +71,7 @@ async function upload({ auth, user, folder, fileName, data, contentType, overwri
       path: target,
       size: data.length,
       fileId,
-      url: isNil(fileId) ? nextcloudClient.webUrl(auth, `/index.php/apps/files/?dir=${encodeURIComponent(nextcloudClient.normalizePath(folder))}`) : nextcloudClient.webUrl(auth, `/index.php/f/${fileId}`),
+      url: isNil(fileId) ? nextcloudClient.webUrl({ auth, path: `/index.php/apps/files/?dir=${encodeURIComponent(nextcloudClient.normalizePath(folder))}` }) : nextcloudClient.webUrl({ auth, path: `/index.php/f/${fileId}` }),
       replaced: !isNil(existing),
       chunked,
     };

@@ -129,11 +129,11 @@ function boardMembers(board: DeckBoard): DeckUser[] {
 }
 
 function boardUrl({ auth, board }: { auth: NextcloudAuthProps; board: number }): string {
-  return nextcloudClient.webUrl(auth, `/index.php/apps/deck/board/${board}`);
+  return nextcloudClient.webUrl({ auth, path: `/index.php/apps/deck/board/${board}` });
 }
 
 function cardUrl({ auth, board, card }: { auth: NextcloudAuthProps; board: number; card: number }): string {
-  return nextcloudClient.webUrl(auth, `/index.php/apps/deck/board/${board}/card/${card}`);
+  return nextcloudClient.webUrl({ auth, path: `/index.php/apps/deck/board/${board}/card/${card}` });
 }
 
 function summarizeCard({ auth, board, stack, card }: { auth: NextcloudAuthProps; board: number; stack: DeckStack | undefined; card: DeckCard }): DeckCardSummary {

@@ -79,7 +79,7 @@ function summarizeThread({ auth, thread }: { auth: NextcloudAuthProps; thread: F
 }
 
 function threadUrl({ auth, thread, post }: { auth: NextcloudAuthProps; thread: number; post?: number }): string {
-  return nextcloudClient.webUrl(auth, `/index.php/apps/forum/thread/${thread}${post === undefined ? '' : `?post=${post}`}`);
+  return nextcloudClient.webUrl({ auth, path: `/index.php/apps/forum/thread/${thread}${post === undefined ? '' : `?post=${post}`}` });
 }
 
 function threadId(value: unknown): number {

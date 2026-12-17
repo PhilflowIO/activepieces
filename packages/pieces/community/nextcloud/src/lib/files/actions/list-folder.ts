@@ -31,7 +31,7 @@ export const listFolderAction = createAction({
     const listing = await filesDav.list({ auth: props, user, path });
     return {
       path,
-      url: listing.folder?.url ?? nextcloudClient.webUrl(props, `/index.php/apps/files/?dir=${encodeURIComponent(path)}`),
+      url: listing.folder?.url ?? nextcloudClient.webUrl({ auth: props, path: `/index.php/apps/files/?dir=${encodeURIComponent(path)}` }),
       count: listing.entries.length,
       entries: listing.entries,
     };

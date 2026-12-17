@@ -102,7 +102,7 @@ function absoluteUrl({ auth, value }: { auth: NextcloudAuthProps; value: unknown
   if (/^https?:\/\//i.test(trimmed)) {
     return trimmed;
   }
-  return nextcloudClient.webUrl(auth, trimmed);
+  return nextcloudClient.webUrl({ auth, path: trimmed });
 }
 
 async function mapWithLimit<T, R>({ items, limit, worker }: { items: T[]; limit: number; worker: (item: T) => Promise<R> }): Promise<R[]> {

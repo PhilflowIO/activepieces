@@ -76,7 +76,7 @@ function summarize({ auth, note, withContent }: { auth: NextcloudAuthProps; note
 }
 
 function noteUrl({ auth, id }: { auth: NextcloudAuthProps; id: number }): string {
-  return nextcloudClient.webUrl(auth, `/index.php/apps/notes/note/${id}`);
+  return nextcloudClient.webUrl({ auth, path: `/index.php/apps/notes/note/${id}` });
 }
 
 async function tryAppend({ auth, id, text, separator }: { auth: NextcloudAuthProps; id: number; text: string; separator: string }): Promise<Note | undefined> {
