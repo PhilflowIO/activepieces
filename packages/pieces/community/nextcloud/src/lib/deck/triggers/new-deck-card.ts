@@ -56,8 +56,11 @@ export const newDeckCardTrigger = createTrigger({
       { key: 'url', label: 'Link', format: 'url' },
     ],
   },
-  async onEnable({ auth, propsValue, store }) {
+  async onEnable({ auth, propsValue, store, isRepublish }) {
     await pollingGuard.reset({ store });
+    if (isRepublish && !isNil(await store.get<unknown>(STATE_KEY))) {
+      return;
+    }
     const connection = nextcloudConnection.toProps(auth);
     await pollingGuard.guarded({
       store,

@@ -46,8 +46,11 @@ export const newTalkMessageTrigger = createTrigger({
       { key: 'url', label: 'Link', format: 'url' },
     ],
   },
-  async onEnable({ auth, propsValue, store }) {
+  async onEnable({ auth, propsValue, store, isRepublish }) {
     await pollingGuard.reset({ store });
+    if (isRepublish && !isNil(await store.get<unknown>(STATE_KEY))) {
+      return;
+    }
     const connection = nextcloudConnection.toProps(auth);
     const conversation = talkApi.token(propsValue.conversation);
     await pollingGuard.guarded({

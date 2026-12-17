@@ -86,3 +86,13 @@ describe('user ID of a polling trigger', () => {
     expect(requests.slice(afterEnable).map((request) => request.method)).toEqual(['PROPFIND', 'PROPFIND']);
   });
 });
+
+describe.each(CASES.filter((entry) => entry.name !== 'new_file_in_folder'))('$name on republish', ({ trigger, propsValue, state }) => {
+  it('keeps the stored position instead of skipping messages or cards that arrived meanwhile', async () => {
+    const store = memoryStore(state);
+    const requests = mockFetch(healthy);
+    await trigger.onEnable({ auth, propsValue, store, isRepublish: true } as never);
+    expect(Object.fromEntries(store.data)).toEqual(state);
+    expect(requests.filter((request) => !request.url.pathname.endsWith('/cloud/user'))).toHaveLength(0);
+  });
+});
