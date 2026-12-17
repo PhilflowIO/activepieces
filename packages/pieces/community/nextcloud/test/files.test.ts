@@ -308,7 +308,7 @@ describe('upload file', () => {
       return reply({ status: 201 });
     });
     const file = { filename: 'big.bin', data: Buffer.alloc(size, 1) };
-    const result = await run(uploadFileAction, { folder: '/Raven-Test', file, overwrite: true });
+    const result = await run(uploadFileAction, { folder: '/Raven-Test', fileName: 'big.bin', file, overwrite: true });
     expect(result).toMatchObject({ name: 'big.bin', size, fileId: '88', chunked: true });
     const dav = requests.filter((request) => !isUser(request) && request.method !== 'PROPFIND');
     expect(dav.map((request) => request.method)).toEqual(['MKCOL', 'PUT', 'PUT', 'PUT', 'MOVE']);
@@ -387,6 +387,15 @@ describe('upload file', () => {
     await expect(run(uploadFileAction, { fileName: 'a.txt' })).rejects.toThrow('Set File or Text');
     await expect(run(uploadFileAction, { fileName: 'a.txt', text: 'x', file: { filename: 'b', data: Buffer.from('y') } })).rejects.toThrow('not both');
     await expect(run(uploadFileAction, { fileName: 'a/b.txt', text: 'x' })).rejects.toThrow('single name');
+  });
+
+  it('wants an explicit file name before it replaces anything, and falls back to the attachment name otherwise', async () => {
+    const requests = mockFetch((request) => (isUser(request) ? userReply() : request.method === 'PROPFIND' ? reply({ status: 404, body: '' }) : reply({ status: 201, headers: { 'OC-FileId': '5' } })));
+    const attachment = { filename: 'scan.pdf', data: Buffer.from('PDF') };
+    await expect(run(uploadFileAction, { folder: '/Raven-Test', file: attachment, overwrite: true })).rejects.toThrow('Overwrite is on, so enter the File Name');
+    await expect(run(uploadFileAction, { folder: '/Raven-Test', fileName: '  ', file: attachment, overwrite: true })).rejects.toThrow('Overwrite is on');
+    expect(requests).toHaveLength(0);
+    await expect(run(uploadFileAction, { folder: '/Raven-Test', file: attachment })).resolves.toMatchObject({ name: 'scan.pdf', path: '/Raven-Test/scan.pdf' });
   });
 });
 

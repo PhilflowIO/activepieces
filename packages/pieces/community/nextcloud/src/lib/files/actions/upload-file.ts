@@ -13,7 +13,7 @@ export const uploadFileAction = createAction({
   audience: 'both',
   aiMetadata: {
     description:
-      'Creates a file in Nextcloud, in the chosen folder, from either a file or a text. With Overwrite off it refuses when the name is already taken; with Overwrite on it replaces that file. Files above 10 MB are sent in parts. Returns path, fileId and a link (url). Repeating it with Overwrite on gives the same result.',
+      'Creates a file in Nextcloud, in the chosen folder, from either a file or a text. The name is File Name; when File Name is empty the name of the uploaded file is used, and a text needs a File Name. With Overwrite off it refuses when the name is already taken; with Overwrite on it replaces that file and File Name must be given explicitly, so a file is never replaced under a name taken from the attachment. Files above 10 MB are sent in parts. Returns path, fileId and a link (url). Repeating it with Overwrite on gives the same result.',
     idempotent: false,
   },
   props: {
@@ -25,24 +25,22 @@ export const uploadFileAction = createAction({
     }),
     fileName: Property.ShortText({
       displayName: 'File Name',
-      description: 'For example report.pdf. Leave empty to keep the name of the uploaded file.',
+      description: 'For example report.pdf. When empty, the name of the uploaded file is used. Required for Text and when Overwrite is on.',
       required: false,
     }),
     file: Property.File({ displayName: 'File', description: 'The file to upload. Set this or Text.', required: false }),
     text: Property.LongText({ displayName: 'Text', description: 'Text to store as the file content. Set this or File.', required: false }),
     overwrite: Property.Checkbox({
       displayName: 'Overwrite',
-      description: 'Replace a file with the same name. When off, the upload is refused if the name is taken.',
+      description: 'Replace a file with the same name; needs an explicit File Name. When off, the upload is refused if the name is taken.',
       required: false,
       defaultValue: false,
     }),
   },
   async run({ auth, propsValue }) {
     const content = contentOf({ file: propsValue.file, text: propsValue.text });
-    const fileName = (propsValue.fileName ?? '').trim() || content.name;
-    if (isNil(fileName) || fileName.length === 0) {
-      throw new NextcloudApiError({ status: 0, message: 'Enter a file name.' });
-    }
+    const overwrite = propsValue.overwrite === true;
+    const fileName = chooseFileName({ given: propsValue.fileName, attachment: content.name, overwrite });
     const props = nextcloudConnection.toProps(auth);
     const user = await nextcloudClient.userId(props);
     return filesApi.upload({
@@ -52,10 +50,25 @@ export const uploadFileAction = createAction({
       fileName,
       data: content.data,
       contentType: content.contentType,
-      overwrite: propsValue.overwrite === true,
+      overwrite,
     });
   },
 });
+
+function chooseFileName({ given, attachment, overwrite }: { given: string | undefined | null; attachment: string | undefined; overwrite: boolean }): string {
+  const explicit = (given ?? '').trim();
+  if (explicit.length > 0) {
+    return explicit;
+  }
+  if (overwrite) {
+    throw new NextcloudApiError({ status: 0, message: 'Overwrite is on, so enter the File Name of the file to replace. The name of the uploaded file is not used for replacing.' });
+  }
+  const fallback = (attachment ?? '').trim();
+  if (fallback.length === 0) {
+    throw new NextcloudApiError({ status: 0, message: 'Enter a file name.' });
+  }
+  return fallback;
+}
 
 function contentOf({ file, text }: { file: ApFile | undefined | null; text: string | undefined | null }): { data: Buffer; name: string | undefined; contentType: string | undefined } {
   const hasText = !isNil(text) && text.length > 0;
