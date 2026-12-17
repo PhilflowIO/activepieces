@@ -379,6 +379,32 @@ describe('new file in folder', () => {
     expect(await newFileInFolderTrigger.run({ auth, propsValue: { folder: '/Inbox' }, store } as never)).toEqual([]);
   });
 
+  it('fires for a file moved in with an old file ID while the folder is small enough to remember every file', async () => {
+    const store = memoryStore();
+    await store.put('nextcloud_user_id', USER);
+    await store.put('nextcloud_new_file_in_folder', { known: ['200', '150'], floor: null });
+    mockFetch(folderWith([5, 150, 200]));
+    expect(await newFileInFolderTrigger.run({ auth, propsValue: { folder: '/Inbox' }, store } as never)).toMatchObject([{ id: '5' }]);
+  });
+
+  it('does not re-fire files below the water mark of a folder with more files than it remembers', async () => {
+    const store = memoryStore();
+    await store.put('nextcloud_user_id', USER);
+    await store.put('nextcloud_new_file_in_folder', { known: ['200', '150'], floor: 150 });
+    mockFetch(folderWith([50, 120, 150, 160, 200, 300]));
+    const fresh = await newFileInFolderTrigger.run({ auth, propsValue: { folder: '/Inbox' }, store } as never);
+    expect(fresh).toMatchObject([{ id: '160' }, { id: '300' }]);
+    expect(store.values.get('nextcloud_new_file_in_folder')).toEqual({ known: ['300', '200', '160', '150', '120', '50'], floor: null });
+  });
+
+  it('derives a water mark from a full state written before the mark existed', async () => {
+    const store = memoryStore();
+    await store.put('nextcloud_user_id', USER);
+    await store.put('nextcloud_new_file_in_folder', { known: Array.from({ length: 10000 }, (_, index) => String(20000 - index)) });
+    mockFetch(folderWith([7, 20001]));
+    expect(await newFileInFolderTrigger.run({ auth, propsValue: { folder: '/Inbox' }, store } as never)).toMatchObject([{ id: '20001' }]);
+  });
+
   it('only sends PROPFIND requests', async () => {
     const requests = mockFetch(folderWith([1]));
     await newFileInFolderTrigger.test({ auth, propsValue: { folder: '/Inbox' }, store: memoryStore() } as never);

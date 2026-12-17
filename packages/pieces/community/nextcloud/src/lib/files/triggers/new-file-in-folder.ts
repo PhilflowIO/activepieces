@@ -11,7 +11,7 @@ export const newFileInFolderTrigger = createTrigger({
   description: 'Triggers when a file appears directly in a folder.',
   aiMetadata: {
     description:
-      'Read-only. Fires once for each file that newly appears directly in the chosen Nextcloud folder (uploaded, copied or moved in), with name, path, size, content type, fileId as id and a link (url). Subfolders are not watched and edits to existing files do not fire it. Polling-based, so a file arrives on the next poll.',
+      'Read-only. Fires once for each file that newly appears directly in the chosen Nextcloud folder (uploaded, copied or moved in), with name, path, size, content type, fileId as id and a link (url). Subfolders are not watched and edits to existing files do not fire it. In a folder with more than 10,000 files, a file moved in from elsewhere with an older file ID may not fire. Polling-based, so a file arrives on the next poll.',
   },
   type: TriggerStrategy.POLLING,
   props: {

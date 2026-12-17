@@ -31,14 +31,14 @@ async function poll({ auth, path, store }: { auth: NextcloudAuthProps; path: str
     request: async () => {
       const user = await pollingGuard.userId({ auth, store, refresh: false });
       const current = await currentFiles({ auth, user, path });
-      const state = await store.get<unknown>(STATE_KEY);
+      const state = parseState(await store.get<unknown>(STATE_KEY));
       await store.put(STATE_KEY, snapshot(current));
-      if (!values.isRecord(state) || !Array.isArray(state['known'])) {
+      if (isNil(state)) {
         return [];
       }
-      const known = new Set(state['known']);
+      const known = new Set(state.known);
       return current
-        .filter((entry) => !known.has(entry.id))
+        .filter((entry) => isNew({ id: entry.id, known, floor: state.floor }))
         .sort((left, right) => (left.lastModified ?? '').localeCompare(right.lastModified ?? ''));
     },
   });
@@ -59,7 +59,22 @@ async function currentFiles({ auth, user, path }: { auth: NextcloudAuthProps; us
 
 function snapshot(files: NewFile[]): PollingState {
   const ids = files.map((file) => file.id).sort((left, right) => Number(right) - Number(left));
-  return { known: ids.slice(0, MAX_KNOWN) };
+  const known = ids.slice(0, MAX_KNOWN);
+  return { known, floor: ids.length > MAX_KNOWN ? Number(known[known.length - 1]) : null };
+}
+
+function isNew({ id, known, floor }: { id: string; known: Set<string>; floor: number | null }): boolean {
+  return !known.has(id) && (isNil(floor) || Number(id) > floor);
+}
+
+function parseState(value: unknown): PollingState | undefined {
+  if (!values.isRecord(value) || !Array.isArray(value['known'])) {
+    return undefined;
+  }
+  const known = value['known'].filter((id): id is string => typeof id === 'string');
+  const stored = values.numberOf(value['floor']);
+  const floor = isNil(stored) && known.length >= MAX_KNOWN ? Math.min(...known.map((id) => Number(id))) : stored ?? null;
+  return { known, floor };
 }
 
 const STATE_KEY = 'nextcloud_new_file_in_folder';
@@ -70,4 +85,5 @@ export type NewFile = FileEntry & { id: string };
 
 type PollingState = {
   known: string[];
+  floor: number | null;
 };
