@@ -104,15 +104,22 @@ async function main(): Promise<void> {
     throw new Error('note-to-self conversation not found, not writing to Talk');
   }
   const token = field(noteToSelf, 'token');
-  const talkTrigger = await enableTrigger({ name: 'new_talk_message', propsValue: { conversation: token } });
+  const talkTrigger = await enableTrigger({ name: 'new_talk_message', propsValue: { conversation: token, ignoreOwnMessages: false } });
+  const talkIgnoringOwn = await enableTrigger({ name: 'new_talk_message', propsValue: { conversation: token } });
   const sent = await step({ name: 'send_message note-to-self', call: () => act('send_message', { conversation: token, message: `Das Protokoll liegt in ${ALLOWED_FOLDER}/${fileName} (smoke ${stamp})` }), evidence: (result) => `messageId=${String(field(result, 'id'))}` });
   await step({ name: 'send_message reply', call: () => act('send_message', { conversation: token, message: 'Antwort (smoke)', replyTo: field(sent, 'id') }), evidence: (result) => `messageId=${String(field(result, 'id'))} parent=${String(field(field(result, 'parent'), 'id') ?? field(result, 'parentId') ?? field(result, 'replyTo'))}` });
   await step({ name: 'read_messages note-to-self', call: () => act('read_messages', { conversation: token, limit: 5 }), evidence: (result) => `${list(field(result, 'messages') ?? result).length} messages`, check: (result) => JSON.stringify(result).includes(stamp) });
   await step({
-    name: 'trigger new_talk_message',
+    name: 'trigger new_talk_message (own messages on)',
     call: () => pollTrigger(talkTrigger),
     evidence: (result) => `ids=${list(result).map((item) => String(field(item, 'id'))).join(',')}`,
     check: (result) => list(result).some((item) => String(field(item, 'id')) === String(field(sent, 'id'))),
+  });
+  await step({
+    name: 'trigger new_talk_message (ignore own, default)',
+    call: () => pollTrigger(talkIgnoringOwn),
+    evidence: (result) => `ids=${list(result).map((item) => String(field(item, 'id'))).join(',') || '-'}`,
+    check: (result) => !list(result).some((item) => String(field(item, 'id')) === String(field(sent, 'id'))),
   });
 
   await step({ name: 'list_forum_categories', call: () => act('list_forum_categories', {}), evidence: (result) => `${list(result).length} categories` });
