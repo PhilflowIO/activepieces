@@ -38,6 +38,7 @@ import { getOwnerByEmailAction } from './lib/actions/get-owner-by-email';
 import { listPipelinesAction } from './lib/actions/list-pipelines';
 import { listPipelineStagesAction } from './lib/actions/list-pipeline-stages';
 import { listStaticListsAction } from './lib/actions/list-static-lists';
+import { listContactsAction } from './lib/actions/list-contacts';
 import { listAssociationTypesAction } from './lib/actions/list-association-types';
 import { listOwnersAction } from './lib/actions/list-owners';
 import { listObjectPropertiesAction } from './lib/actions/list-object-properties';
@@ -134,6 +135,7 @@ export const hubspot = createPiece({
 		listPipelinesAction,
 		listPipelineStagesAction,
 		listStaticListsAction,
+		listContactsAction,
 		listAssociationTypesAction,
 		listOwnersAction,
 		listObjectPropertiesAction,
