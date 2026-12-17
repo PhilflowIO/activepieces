@@ -48,6 +48,7 @@ async function propfind({ auth, user, path, depth }: { auth: NextcloudAuthProps;
     headers: { Depth: depth, 'Content-Type': 'application/xml; charset=utf-8', Accept: 'application/xml' },
     body: PROPFIND_BODY,
     responseType: 'text',
+    maxBytes: MAX_LISTING_BYTES,
   });
   return parseMultistatus(typeof response.body === 'string' ? response.body : '');
 }
@@ -129,47 +130,140 @@ function isNotFound(error: unknown): boolean {
 function parseXml(xml: string): XmlNode {
   const root: XmlNode = { ns: '', local: '#document', children: [], text: '' };
   const stack: Frame[] = [{ node: root, scope: { xml: XML_NS } }];
-  const token = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<![A-Za-z][^>]*>|<\/([^\s>]+)\s*>|<([^\s/>!?]+)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|([^<]+)/g;
-  for (const match of xml.matchAll(token)) {
+  let index = 0;
+  while (index < xml.length) {
     const top = stack[stack.length - 1];
-    const [, cdata, closing, opening, attributes, selfClosing, text] = match;
-    if (!isNil(cdata)) {
-      top.node.text += cdata;
-    } else if (!isNil(text)) {
-      top.node.text += decodeEntities(text);
-    } else if (!isNil(closing)) {
+    const open = xml.indexOf('<', index);
+    if (open < 0) {
+      top.node.text += decodeEntities(xml.slice(index));
+      break;
+    }
+    if (open > index) {
+      top.node.text += decodeEntities(xml.slice(index, open));
+    }
+    if (xml.startsWith('<![CDATA[', open)) {
+      const close = requireIndex({ xml, needle: ']]>', from: open + 9 });
+      top.node.text += xml.slice(open + 9, close);
+      index = close + 3;
+    } else if (xml.startsWith('<!--', open)) {
+      index = requireIndex({ xml, needle: '-->', from: open + 4 }) + 3;
+    } else if (xml.startsWith('<?', open)) {
+      index = requireIndex({ xml, needle: '?>', from: open + 2 }) + 2;
+    } else if (xml.startsWith('<!', open)) {
+      index = requireIndex({ xml, needle: '>', from: open + 2 }) + 1;
+    } else if (xml.startsWith('</', open)) {
+      index = requireIndex({ xml, needle: '>', from: open + 2 }) + 1;
       if (stack.length > 1) {
         stack.pop();
       }
-    } else if (!isNil(opening)) {
-      const scope = { ...top.scope, ...namespaceDeclarations(attributes ?? '') };
-      const separator = opening.indexOf(':');
-      const prefix = separator >= 0 ? opening.slice(0, separator) : '';
-      const node: XmlNode = { ns: scope[prefix] ?? '', local: separator >= 0 ? opening.slice(separator + 1) : opening, children: [], text: '' };
+    } else {
+      const close = tagEnd({ xml, from: open + 1 });
+      const selfClosing = xml[close - 1] === '/';
+      const tag = parseTag(xml.slice(open + 1, selfClosing ? close - 1 : close));
+      const scope = Object.keys(tag.namespaces).length === 0 ? top.scope : { ...top.scope, ...tag.namespaces };
+      const separator = tag.name.indexOf(':');
+      const prefix = separator >= 0 ? tag.name.slice(0, separator) : '';
+      const node: XmlNode = { ns: scope[prefix] ?? '', local: separator >= 0 ? tag.name.slice(separator + 1) : tag.name, children: [], text: '' };
       top.node.children.push(node);
-      if (selfClosing !== '/') {
+      if (!selfClosing) {
         stack.push({ node, scope });
       }
+      index = close + 1;
     }
   }
   return root;
 }
 
-function namespaceDeclarations(attributes: string): Record<string, string> {
-  const declarations: Record<string, string> = {};
-  for (const match of attributes.matchAll(/xmlns(?::([^\s=]+))?\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
-    declarations[match[1] ?? ''] = decodeEntities(match[2] ?? match[3] ?? '');
+function requireIndex({ xml, needle, from }: { xml: string; needle: string; from: number }): number {
+  const found = xml.indexOf(needle, from);
+  if (found < 0) {
+    throw malformed();
   }
-  return declarations;
+  return found;
+}
+
+function tagEnd({ xml, from }: { xml: string; from: number }): number {
+  let quote: string | undefined;
+  for (let position = from; position < xml.length; position += 1) {
+    const char = xml[position];
+    if (!isNil(quote)) {
+      if (char === quote) {
+        quote = undefined;
+      }
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === '>') {
+      return position;
+    } else if (char === '<') {
+      throw malformed();
+    }
+  }
+  throw malformed();
+}
+
+function parseTag(body: string): { name: string; namespaces: Record<string, string> } {
+  const nameEnd = firstSpace({ text: body, from: 0 });
+  const name = body.slice(0, nameEnd);
+  if (name.length === 0) {
+    throw malformed();
+  }
+  const namespaces: Record<string, string> = {};
+  let position = nameEnd;
+  while (position < body.length) {
+    position = skipSpace({ text: body, from: position });
+    if (position >= body.length) {
+      break;
+    }
+    const equals = body.indexOf('=', position);
+    if (equals < 0) {
+      throw malformed();
+    }
+    const attribute = body.slice(position, equals).trim();
+    const valueStart = skipSpace({ text: body, from: equals + 1 });
+    const quote = body[valueStart];
+    if (quote !== '"' && quote !== "'") {
+      throw malformed();
+    }
+    const valueEnd = body.indexOf(quote, valueStart + 1);
+    if (valueEnd < 0) {
+      throw malformed();
+    }
+    if (attribute === 'xmlns' || attribute.startsWith('xmlns:')) {
+      namespaces[attribute === 'xmlns' ? '' : attribute.slice(6)] = decodeEntities(body.slice(valueStart + 1, valueEnd));
+    }
+    position = valueEnd + 1;
+  }
+  return { name, namespaces };
+}
+
+function firstSpace({ text, from }: { text: string; from: number }): number {
+  let position = from;
+  while (position < text.length && !WHITESPACE.has(text[position])) {
+    position += 1;
+  }
+  return position;
+}
+
+function skipSpace({ text, from }: { text: string; from: number }): number {
+  let position = from;
+  while (position < text.length && WHITESPACE.has(text[position])) {
+    position += 1;
+  }
+  return position;
+}
+
+function malformed(): NextcloudApiError {
+  return new NextcloudApiError({ status: 0, message: 'Nextcloud answered with something that is not a WebDAV listing. Check the Nextcloud address.' });
 }
 
 function decodeEntities(value: string): string {
-  return value.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, (whole, entity: string) => {
-    if (entity.startsWith('#x')) {
-      return String.fromCodePoint(parseInt(entity.slice(2), 16));
-    }
+  if (!value.includes('&')) {
+    return value;
+  }
+  return value.replace(/&(#x[0-9a-fA-F]{1,6}|#\d{1,7}|amp|lt|gt|quot|apos);/g, (whole, entity: string) => {
     if (entity.startsWith('#')) {
-      return String.fromCodePoint(parseInt(entity.slice(1), 10));
+      const code = entity.startsWith('#x') ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
+      return code <= MAX_CODE_POINT ? String.fromCodePoint(code) : whole;
     }
     return NAMED_ENTITIES[entity] ?? whole;
   });
@@ -204,7 +298,10 @@ const OC = 'http://owncloud.org/ns';
 const NC = 'http://nextcloud.org/ns';
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 const FILES_MARKER = '/remote.php/dav/files/';
+const MAX_LISTING_BYTES = 20 * 1024 * 1024;
 const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const WHITESPACE = new Set([' ', '\t', '\n', '\r']);
+const MAX_CODE_POINT = 0x10ffff;
 const PROPFIND_BODY = `<?xml version="1.0" encoding="UTF-8"?>
 <d:propfind xmlns:d="${DAV}" xmlns:oc="${OC}" xmlns:nc="${NC}">
   <d:prop>

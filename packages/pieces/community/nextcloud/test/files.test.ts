@@ -25,6 +25,24 @@ function listing(entries: { href: string; folder?: boolean; id: number; size?: n
   return `<?xml version="1.0"?>\n<d:multistatus xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns">${responses}</d:multistatus>`;
 }
 
+function garbage(size: number): string {
+  const alphabet = '<>/"\'=:ab &;![]?-';
+  let seed = 7;
+  return Array.from({ length: size }, () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return alphabet[seed % alphabet.length];
+  }).join('');
+}
+
+function endlessXml(): ReadableStream<Uint8Array> {
+  const chunk = new TextEncoder().encode('<d:response>'.repeat(5000));
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.enqueue(chunk);
+    },
+  });
+}
+
 function userReply(): Response {
   return reply({ body: ocsBody({ id: USER }) });
 }
@@ -92,6 +110,27 @@ describe('the WebDAV parser', () => {
       { name: 'Raven-Test', path: '/Raven-Test', type: 'folder', size: 23, contentType: undefined, lastModified: '2026-12-16T23:55:50.000Z', etag: '6b2325067b97e', fileId: '7390', favorite: false, url: `${SERVER}/index.php/f/7390` },
       { name: 'hallo.txt', path: '/Raven-Test/hallo.txt', type: 'file', size: 23, contentType: 'text/plain', lastModified: '2026-12-16T23:55:50.000Z', etag: '031f1c506ced998a7dbcc77b6459ab23', fileId: '7391', favorite: false, url: `${SERVER}/index.php/f/7391` },
     ]);
+  });
+
+  it('handles CDATA, numeric entities, comments and self-closing tags with any prefix', () => {
+    const xml = '<?xml version="1.0"?><!-- listing --><Q:multistatus xmlns:Q=\'DAV:\' xmlns:z="http://owncloud.org/ns"><Q:response><Q:href><![CDATA[/remote.php/dav/files/anna/a&b.txt]]></Q:href>'
+      + '<Q:propstat><Q:prop><Q:resourcetype /><Q:getetag>&#x22;e&#49;&#x22;</Q:getetag><Q:getcontenttype>text/plain &amp; more &lt;x&gt; &apos;q&apos; &#1114112;</Q:getcontenttype><z:fileid>9</z:fileid></Q:prop><Q:status>HTTP/1.1 200 OK</Q:status></Q:propstat></Q:response></Q:multistatus>';
+    const [resource] = filesDav.parseMultistatus(xml);
+    expect(filesDav.toEntry({ auth: auth.props, resource })).toMatchObject({ name: 'a&b.txt', type: 'file', etag: 'e1', fileId: '9', contentType: "text/plain & more <x> 'q' &#1114112;" });
+  });
+
+  it('rejects hostile input in linear time instead of hanging', () => {
+    const cases = ['<a'.repeat(4000), '<a'.repeat(8000), `<d:multistatus xmlns:d="DAV:">${'<a b="'.repeat(200_000)}`, garbage(5 * 1024 * 1024)];
+    for (const xml of cases) {
+      const started = performance.now();
+      expect(() => filesDav.parseMultistatus(xml)).toThrow('not a WebDAV listing');
+      expect(performance.now() - started).toBeLessThan(200);
+    }
+  });
+
+  it('caps the listing answer before parsing it', async () => {
+    mockFetch((request) => (isUser(request) ? userReply() : new Response(endlessXml(), { status: 207 })));
+    await expect(run(listFolderAction, { folder: '/Raven-Test' })).rejects.toThrow('more than 20 MB');
   });
 
   it('reads the numeric file ID out of the OC-FileId header', () => {
