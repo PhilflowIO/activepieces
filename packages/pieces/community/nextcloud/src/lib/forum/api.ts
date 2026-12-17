@@ -48,6 +48,9 @@ async function listPosts({ auth, thread, limit }: { auth: NextcloudAuthProps; th
 }
 
 async function createReply({ auth, thread, content, parentPostId }: { auth: NextcloudAuthProps; thread: number; content: string; parentPostId?: number }): Promise<ForumPost> {
+  if (parentPostId !== undefined) {
+    await requirePostInThread({ auth, thread, post: parentPostId });
+  }
   const data = await call({
     auth,
     method: 'POST',
@@ -107,6 +110,14 @@ async function collectPosts({ auth, thread, limit, page, found }: { auth: Nextcl
     return all;
   }
   return collectPosts({ auth, thread, limit, page: page + 1, found: all });
+}
+
+async function requirePostInThread({ auth, thread, post }: { auth: NextcloudAuthProps; thread: number; post: number }): Promise<void> {
+  const data = await call({ auth, method: 'GET', path: `/posts/${post}` });
+  const found = values.isRecord(data) ? data : undefined;
+  if (found === undefined || values.numberOf(found['threadId']) !== thread || !isNilValue(found['deletedAt'])) {
+    throw new NextcloudApiError({ status: 0, message: `Post ${post} is not a post of thread ${thread}. Choose a post from this thread or leave Answer Post ID empty.` });
+  }
 }
 
 async function call({ auth, method, path, query, body }: CallParams): Promise<unknown> {

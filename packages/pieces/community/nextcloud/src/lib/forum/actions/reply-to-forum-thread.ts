@@ -13,7 +13,7 @@ export const replyToForumThreadAction = createAction({
   audience: 'both',
   aiMetadata: {
     description:
-      'Creates a new post as the connected user in one Forum thread in Nextcloud, visible to everyone who can read the thread; subscribers and mentioned users are notified. Optionally it answers a specific post by its ID. Returns the new post with its ID and link. Each call adds another post, so it is not idempotent.',
+      'Creates a new post as the connected user in one Forum thread in Nextcloud, visible to everyone who can read the thread; subscribers and mentioned users are notified. Optionally it answers a specific post by its ID; that post is read first and must belong to the same thread. Returns the new post with its ID and link. Each call adds another post, so it is not idempotent.',
     idempotent: false,
   },
   props: {

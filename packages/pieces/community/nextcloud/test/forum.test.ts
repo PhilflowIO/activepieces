@@ -175,10 +175,14 @@ describe('read_forum_thread', () => {
 
 describe('reply_to_forum_thread', () => {
   it('posts the reply to /api/posts with the thread and optional parent post', async () => {
-    const recorded = mockFetch(() => reply({ status: 201, body: ocsBody(post(12, { threadId: 7, parentPostId: 3, contentRaw: 'Thanks [i]all[/i]' }), 201) }));
+    const recorded = mockFetch((request) =>
+      request.method === 'GET'
+        ? reply({ body: ocsBody(post(3, { threadId: 7, deletedAt: null })) })
+        : reply({ status: 201, body: ocsBody(post(12, { threadId: 7, parentPostId: 3, contentRaw: 'Thanks [i]all[/i]' }), 201) }),
+    );
     const result = await run(replyToForumThreadAction, { thread: 7, content: '  Thanks [i]all[/i] ', parentPostId: 3 });
-    expect(recorded.map((request) => `${request.method} ${request.url.pathname}`)).toEqual([`POST ${BASE}/posts`]);
-    expect(JSON.parse(String(recorded[0].body))).toEqual({ threadId: 7, content: 'Thanks [i]all[/i]', parentPostId: 3 });
+    expect(recorded.map((request) => `${request.method} ${request.url.pathname}`)).toEqual([`GET ${BASE}/posts/3`, `POST ${BASE}/posts`]);
+    expect(JSON.parse(String(recorded[1].body))).toEqual({ threadId: 7, content: 'Thanks [i]all[/i]', parentPostId: 3 });
     expect(result).toEqual(expect.objectContaining({ id: 12, threadId: 7, parentPostId: 3, content: 'Thanks all', url: `${SERVER}/index.php/apps/forum/thread/7?post=12` }));
   });
 
@@ -188,6 +192,15 @@ describe('reply_to_forum_thread', () => {
     expect(JSON.parse(String(recorded[0].body))).toEqual({ threadId: 7, content: 'Hi' });
     await expect(run(replyToForumThreadAction, { thread: 7, content: '  ' })).rejects.toThrow('must not be empty');
     expect(recorded).toHaveLength(1);
+  });
+
+  it.each([
+    ['another thread', { threadId: 8, deletedAt: null }],
+    ['a deleted post', { threadId: 7, deletedAt: 1797465420 }],
+  ])('refuses a parent post from %s without writing', async (_case, extra) => {
+    const recorded = mockFetch(() => reply({ body: ocsBody(post(3, extra)) }));
+    await expect(run(replyToForumThreadAction, { thread: 7, content: 'Hi', parentPostId: 3 })).rejects.toThrow('Post 3 is not a post of thread 7');
+    expect(recorded.map((request) => request.method)).toEqual(['GET']);
   });
 });
 
