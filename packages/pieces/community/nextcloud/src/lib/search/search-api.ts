@@ -88,12 +88,16 @@ function toResult({ auth, provider, entry }: { auth: NextcloudAuthProps; provide
   if (!values.isRecord(entry)) {
     return [];
   }
+  const link = absoluteUrl({ auth, value: entry['resourceUrl'] });
+  const url = !isNil(link) && isOwnHost({ auth, link }) ? link : null;
+  const externalUrl = !isNil(link) && isNil(url) ? link : null;
   return [{
     provider: provider.id,
     providerName: provider.name,
     title: values.textOf(entry['title']) ?? '',
     subline: values.textOf(entry['subline']) ?? '',
-    url: absoluteUrl({ auth, value: entry['resourceUrl'] }),
+    url,
+    externalUrl,
     thumbnailUrl: absoluteUrl({ auth, value: entry['thumbnailUrl'] }),
     attributes: values.isRecord(entry['attributes']) ? entry['attributes'] : {},
   }];
@@ -108,6 +112,16 @@ function absoluteUrl({ auth, value }: { auth: NextcloudAuthProps; value: unknown
     return trimmed;
   }
   return nextcloudClient.webUrl({ auth, path: trimmed });
+}
+
+function isOwnHost({ auth, link }: { auth: NextcloudAuthProps; link: string }): boolean {
+  try {
+    const target = new URL(link);
+    const own = new URL(nextcloudClient.serverUrl(auth));
+    return target.protocol === own.protocol && target.host === own.host;
+  } catch {
+    return false;
+  }
 }
 
 async function mapWithLimit<T, R>({ items, limit, worker }: { items: T[]; limit: number; worker: (item: T) => Promise<R> }): Promise<R[]> {
@@ -153,7 +167,8 @@ export type SearchResult = {
   providerName: string;
   title: string;
   subline: string;
-  url: string | undefined;
+  url: string | null;
+  externalUrl: string | null;
   thumbnailUrl: string | undefined;
   attributes: Record<string, unknown>;
 };

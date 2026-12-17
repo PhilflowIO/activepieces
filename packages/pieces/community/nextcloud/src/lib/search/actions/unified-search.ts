@@ -11,7 +11,7 @@ export const unifiedSearchAction = createAction({
   audience: 'both',
   aiMetadata: {
     description:
-      'Read-only. Runs the Nextcloud unified search for one term, in all providers or only in the chosen ones, and returns the hits with provider, title, subline and a link (url) into Nextcloud. Provider IDs must come from List Search Providers; an unknown ID fails before anything is searched. Providers that fail are listed in failedProviders instead of failing the whole search, except a refused login or rate limit, which stops the search. Changes nothing.',
+      'Read-only. Runs the Nextcloud unified search for one term, in all providers or only in the chosen ones, and returns the hits with provider, title, subline and a link (url) into this Nextcloud; a hit that points to another site has url empty and its address in externalUrl instead, so it is never mistaken for a Nextcloud link. Provider IDs must come from List Search Providers; an unknown ID fails before anything is searched. Providers that fail are listed in failedProviders instead of failing the whole search, except a refused login or rate limit, which stops the search. Changes nothing.',
     idempotent: true,
   },
   props: {

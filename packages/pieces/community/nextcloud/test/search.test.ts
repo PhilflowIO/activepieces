@@ -66,6 +66,7 @@ describe('unified search', () => {
         title: 'Thorsten in KI',
         subline: 'Der Stammtisch beginnt!',
         url: `${SERVER}/index.php/call/abc#message_1`,
+        externalUrl: null,
         thumbnailUrl: 'https://cdn.acme.test/a.png',
         attributes: { conversation: 'abc' },
       }],
@@ -150,5 +151,20 @@ describe('unified search with chosen providers', () => {
     );
     await run(unifiedSearchAction, { term: 'x', providers: ['files'] });
     expect(requests.map((request) => request.url.pathname)).toEqual(['/ocs/v2.php/search/providers', '/ocs/v2.php/search/providers/files/search']);
+  });
+
+  it('keeps links to this Nextcloud in url and moves links to other sites to externalUrl', async () => {
+    const entries = ['https://evil.test/login', `${SERVER}/index.php/f/7`, 'http://cloud.acme.test/index.php/f/8', 'https://cloud.acme.test.evil.test/x'].map((resourceUrl) => ({ title: 't', resourceUrl }));
+    mockFetch((request) =>
+      request.url.pathname === '/ocs/v2.php/search/providers' ? reply({ body: ocsBody(PROVIDERS) }) : reply({ body: ocsBody({ entries }) }),
+    );
+    const outcome = await run(unifiedSearchAction, { term: 'x', providers: ['files'], limit: 10 });
+    const results = typeof outcome === 'object' && outcome !== null && 'results' in outcome && Array.isArray(outcome.results) ? outcome.results : [];
+    expect(results.map((entry: { url: string | null; externalUrl: string | null }) => [entry.url, entry.externalUrl])).toEqual([
+      [null, 'https://evil.test/login'],
+      [`${SERVER}/index.php/f/7`, null],
+      [null, 'http://cloud.acme.test/index.php/f/8'],
+      [null, 'https://cloud.acme.test.evil.test/x'],
+    ]);
   });
 });
