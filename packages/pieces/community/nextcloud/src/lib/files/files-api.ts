@@ -173,7 +173,7 @@ async function createShareLink({ auth, path, expireDate, expiresInDays, password
   const expiration = expirationDate({ expireDate, expiresInDays, now: new Date() });
   const secret = password?.trim();
   const title = label?.trim();
-  const data = await nextcloudClient.ocs<unknown>({
+  const data = await nextcloudClient.ocs({
     auth,
     method: 'POST',
     path: '/apps/files_sharing/api/v1/shares',

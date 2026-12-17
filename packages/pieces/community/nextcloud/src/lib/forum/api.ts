@@ -110,7 +110,7 @@ async function collectPosts({ auth, thread, limit, page, found }: { auth: Nextcl
 
 async function call({ auth, method, path, query, body }: CallParams): Promise<unknown> {
   try {
-    return await nextcloudClient.ocs<unknown>({ auth, method, path: `${FORUM_BASE}${path}`, query, body });
+    return await nextcloudClient.ocs({ auth, method, path: `${FORUM_BASE}${path}`, query, body });
   } catch (error) {
     if (error instanceof NextcloudApiError && error.status === 404) {
       throw await explainMissing({ auth, original: error });
@@ -121,7 +121,7 @@ async function call({ auth, method, path, query, body }: CallParams): Promise<un
 
 async function explainMissing({ auth, original }: { auth: NextcloudAuthProps; original: NextcloudApiError }): Promise<NextcloudApiError> {
   try {
-    await nextcloudClient.ocs<unknown>({ auth, method: 'GET', path: `${FORUM_BASE}/categories` });
+    await nextcloudClient.ocs({ auth, method: 'GET', path: `${FORUM_BASE}/categories` });
     return original;
   } catch (probe) {
     if (probe instanceof NextcloudApiError && probe.status === 404) {

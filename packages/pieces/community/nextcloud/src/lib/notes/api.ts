@@ -17,7 +17,7 @@ async function requireNotes(auth: NextcloudAuthProps): Promise<void> {
 }
 
 async function list({ auth, category }: { auth: NextcloudAuthProps; category?: string }): Promise<Note[]> {
-  const response = await nextcloudClient.rest<unknown>({
+  const response = await nextcloudClient.rest({
     auth,
     method: 'GET',
     path: API,
@@ -30,7 +30,7 @@ async function list({ auth, category }: { auth: NextcloudAuthProps; category?: s
 }
 
 async function get({ auth, id }: { auth: NextcloudAuthProps; id: number }): Promise<{ note: Note; etag: string }> {
-  const response = await nextcloudClient.rest<unknown>({ auth, method: 'GET', path: `${API}/${id}` });
+  const response = await nextcloudClient.rest({ auth, method: 'GET', path: `${API}/${id}` });
   const note = requireNote(response.body);
   const header = response.headers['etag'];
   const etag = !isNil(header) && header.length > 0 ? header : `"${note.etag}"`;
@@ -38,7 +38,7 @@ async function get({ auth, id }: { auth: NextcloudAuthProps; id: number }): Prom
 }
 
 async function create({ auth, title, content, category }: { auth: NextcloudAuthProps; title: string; content: string; category: string }): Promise<Note> {
-  const response = await nextcloudClient.rest<unknown>({ auth, method: 'POST', path: API, body: { title, content, category } });
+  const response = await nextcloudClient.rest({ auth, method: 'POST', path: API, body: { title, content, category } });
   return requireNote(response.body);
 }
 
@@ -86,7 +86,7 @@ async function tryAppend({ auth, id, text, separator }: { auth: NextcloudAuthPro
   }
   const content = note.content.length === 0 ? text : `${note.content.replace(/\n+$/, '')}${separator}${text}`;
   try {
-    const response = await nextcloudClient.rest<unknown>({ auth, method: 'PUT', path: `${API}/${id}`, body: { content }, headers: { 'If-Match': etag } });
+    const response = await nextcloudClient.rest({ auth, method: 'PUT', path: `${API}/${id}`, body: { content }, headers: { 'If-Match': etag } });
     return requireNote(response.body);
   } catch (error) {
     if (error instanceof NextcloudApiError && error.status === 412) {

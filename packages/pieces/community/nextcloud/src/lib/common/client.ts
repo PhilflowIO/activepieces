@@ -1,4 +1,5 @@
 import { isNil } from '@activepieces/pieces-framework';
+import { values } from './values';
 
 export class NextcloudApiError extends Error {
   readonly status: number;
@@ -38,7 +39,7 @@ function webUrl({ auth, path }: { auth: NextcloudAuthProps; path: string }): str
   return `${serverUrl(auth)}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
-async function ocs<T>({ auth, method, path, query, body }: OcsParams): Promise<T> {
+async function ocs({ auth, method, path, query, body }: OcsParams): Promise<unknown> {
   const response = await send({
     auth,
     method,
@@ -50,12 +51,12 @@ async function ocs<T>({ auth, method, path, query, body }: OcsParams): Promise<T
   });
   const envelope = response.body;
   if (isOcsEnvelope(envelope)) {
-    return envelope.ocs.data as T;
+    return envelope.ocs.data;
   }
   throw new NextcloudApiError({ status: response.status, message: 'Nextcloud answered with something that is not an OCS response. Check the Nextcloud address.' });
 }
 
-async function rest<T>({ auth, method, path, query, body, headers }: RestParams): Promise<RestResponse<T>> {
+async function rest({ auth, method, path, query, body, headers }: RestParams): Promise<RawResponse> {
   const response = await send({
     auth,
     method,
@@ -65,7 +66,7 @@ async function rest<T>({ auth, method, path, query, body, headers }: RestParams)
     body: isNil(body) ? undefined : JSON.stringify(body),
     responseType: 'json',
   });
-  return { status: response.status, headers: response.headers, body: response.body as T };
+  return response;
 }
 
 async function send({ auth, method, url, query, headers, body, responseType }: SendParams): Promise<RawResponse> {
@@ -134,13 +135,18 @@ async function readBody({ response, responseType }: { response: Response; respon
 }
 
 async function userId(auth: NextcloudAuthProps): Promise<string> {
-  const user = await ocs<{ id: string }>({ auth, method: 'GET', path: '/cloud/user' });
-  return user.id;
+  const user = await ocs({ auth, method: 'GET', path: '/cloud/user' });
+  const id = values.isRecord(user) ? values.textOf(user['id'])?.trim() : undefined;
+  if (isNil(id) || id.length === 0) {
+    throw new NextcloudApiError({ status: 0, message: 'Nextcloud did not say which user this connection belongs to. Check the Nextcloud address.' });
+  }
+  return id;
 }
 
 async function capabilities(auth: NextcloudAuthProps): Promise<Record<string, unknown>> {
-  const data = await ocs<{ capabilities?: Record<string, unknown> }>({ auth, method: 'GET', path: '/cloud/capabilities' });
-  return data.capabilities ?? {};
+  const data = await ocs({ auth, method: 'GET', path: '/cloud/capabilities' });
+  const found = values.isRecord(data) ? data['capabilities'] : undefined;
+  return values.isRecord(found) ? found : {};
 }
 
 async function requireApp({ auth, capability, appName }: { auth: NextcloudAuthProps; capability: string; appName: string }): Promise<void> {
@@ -284,10 +290,4 @@ export type RawResponse = {
   status: number;
   headers: Record<string, string>;
   body: unknown;
-};
-
-export type RestResponse<T> = {
-  status: number;
-  headers: Record<string, string>;
-  body: T;
 };

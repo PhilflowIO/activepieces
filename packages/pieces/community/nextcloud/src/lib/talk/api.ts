@@ -18,7 +18,7 @@ async function requireTalk(auth: NextcloudAuthProps): Promise<void> {
 }
 
 async function listRooms(auth: NextcloudAuthProps): Promise<TalkRoom[]> {
-  const data = await nextcloudClient.ocs<unknown>({ auth, method: 'GET', path: `${ROOM_BASE}/room`, query: { noStatusUpdate: 1 } });
+  const data = await nextcloudClient.ocs({ auth, method: 'GET', path: `${ROOM_BASE}/room`, query: { noStatusUpdate: 1 } });
   return (Array.isArray(data) ? data : []).filter(values.isRecord).map((entry) => toRoom(entry));
 }
 
@@ -38,7 +38,7 @@ async function latestMessageId({ auth, conversation }: { auth: NextcloudAuthProp
 }
 
 async function sendMessage({ auth, conversation, message, replyTo, silent }: SendMessageParams): Promise<TalkMessage> {
-  const data = await nextcloudClient.ocs<unknown>({
+  const data = await nextcloudClient.ocs({
     auth,
     method: 'POST',
     path: `${CHAT_BASE}/chat/${encodeURIComponent(conversation)}`,
@@ -81,7 +81,7 @@ function token(value: unknown): string {
 
 async function receive({ auth, conversation, query }: { auth: NextcloudAuthProps; conversation: string; query: Record<string, number> }): Promise<Record<string, unknown>[]> {
   try {
-    const data = await nextcloudClient.ocs<unknown>({
+    const data = await nextcloudClient.ocs({
       auth,
       method: 'GET',
       path: `${CHAT_BASE}/chat/${encodeURIComponent(conversation)}`,

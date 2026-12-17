@@ -8,7 +8,7 @@ export const searchApi = {
 };
 
 async function providers(auth: NextcloudAuthProps): Promise<SearchProvider[]> {
-  const data = await nextcloudClient.ocs<unknown>({ auth, method: 'GET', path: '/search/providers' });
+  const data = await nextcloudClient.ocs({ auth, method: 'GET', path: '/search/providers' });
   if (!Array.isArray(data)) {
     throw new NextcloudApiError({ status: 0, message: 'Nextcloud did not return a list of search providers.' });
   }
@@ -45,7 +45,7 @@ async function search({ auth, term, providerIds, limit }: SearchParams): Promise
 
 async function searchOne({ auth, provider, term, limit }: { auth: NextcloudAuthProps; provider: SearchProvider; term: string; limit: number }): Promise<ProviderOutcome> {
   try {
-    const data = await nextcloudClient.ocs<unknown>({
+    const data = await nextcloudClient.ocs({
       auth,
       method: 'GET',
       path: `/search/providers/${encodeURIComponent(provider.id)}/search`,

@@ -47,8 +47,8 @@ Works with any Nextcloud you can sign in to as a normal user, no admin rights ne
   getConnectionIdentifier: async ({ auth }) => {
     const host = hostOf(auth.serverUrl);
     try {
-      const user = await nextcloudClient.ocs<{ id: string; displayname?: string }>({ auth, method: 'GET', path: '/cloud/user' });
-      return host ? `${user.id} (${host})` : user.id;
+      const user = await nextcloudClient.userId(auth);
+      return host ? `${user} (${host})` : user;
     } catch {
       return host;
     }

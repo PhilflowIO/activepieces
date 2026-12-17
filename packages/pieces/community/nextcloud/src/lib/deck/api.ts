@@ -29,14 +29,14 @@ async function requireDeck(auth: NextcloudAuthProps): Promise<void> {
 }
 
 async function listBoards(auth: NextcloudAuthProps): Promise<DeckBoard[]> {
-  const response = await nextcloudClient.rest<unknown>({ auth, method: 'GET', path: `${API}/boards` });
+  const response = await nextcloudClient.rest({ auth, method: 'GET', path: `${API}/boards` });
   return asArray(response.body)
     .map((entry) => parseBoard(entry))
     .filter((board): board is DeckBoard => !isNil(board) && !board.archived && board.deletedAt === 0);
 }
 
 async function getBoard({ auth, board }: { auth: NextcloudAuthProps; board: number }): Promise<DeckBoard> {
-  const response = await nextcloudClient.rest<unknown>({ auth, method: 'GET', path: `${API}/boards/${board}` });
+  const response = await nextcloudClient.rest({ auth, method: 'GET', path: `${API}/boards/${board}` });
   const parsed = parseBoard(response.body);
   if (isNil(parsed)) {
     throw unexpected('board');
@@ -45,7 +45,7 @@ async function getBoard({ auth, board }: { auth: NextcloudAuthProps; board: numb
 }
 
 async function listStacks({ auth, board }: { auth: NextcloudAuthProps; board: number }): Promise<DeckStack[]> {
-  const response = await nextcloudClient.rest<unknown>({ auth, method: 'GET', path: `${API}/boards/${board}/stacks` });
+  const response = await nextcloudClient.rest({ auth, method: 'GET', path: `${API}/boards/${board}/stacks` });
   return asArray(response.body)
     .map((entry) => parseStack(entry))
     .filter((stack): stack is DeckStack => !isNil(stack) && stack.deletedAt === 0)
@@ -62,12 +62,12 @@ async function locateCard({ auth, board, card }: { auth: NextcloudAuthProps; boa
 }
 
 async function getCard({ auth, board, stack, card }: CardLocation & { auth: NextcloudAuthProps }): Promise<DeckCard> {
-  const response = await nextcloudClient.rest<unknown>({ auth, method: 'GET', path: cardPath({ board, stack, card }) });
+  const response = await nextcloudClient.rest({ auth, method: 'GET', path: cardPath({ board, stack, card }) });
   return requireCard(response.body);
 }
 
 async function createCard({ auth, board, stack, title, description, duedate }: CreateCardParams): Promise<DeckCard> {
-  const response = await nextcloudClient.rest<unknown>({
+  const response = await nextcloudClient.rest({
     auth,
     method: 'POST',
     path: `${API}/boards/${board}/stacks/${stack}/cards`,
@@ -77,7 +77,7 @@ async function createCard({ auth, board, stack, title, description, duedate }: C
 }
 
 async function updateCard({ auth, board, stack, card, changes }: UpdateCardParams): Promise<DeckCard> {
-  const response = await nextcloudClient.rest<unknown>({
+  const response = await nextcloudClient.rest({
     auth,
     method: 'PUT',
     path: cardPath({ board, stack, card: card.id }),
@@ -97,7 +97,7 @@ async function updateCard({ auth, board, stack, card, changes }: UpdateCardParam
 }
 
 async function moveCard({ auth, board, card, target, order }: { auth: NextcloudAuthProps; board: number; card: number; target: number; order: number }): Promise<void> {
-  await nextcloudClient.rest<unknown>({
+  await nextcloudClient.rest({
     auth,
     method: 'PUT',
     path: `${cardPath({ board, stack: target, card })}/reorder`,
@@ -106,11 +106,11 @@ async function moveCard({ auth, board, card, target, order }: { auth: NextcloudA
 }
 
 async function assignUser({ auth, board, stack, card, user }: CardLocation & { auth: NextcloudAuthProps; user: string }): Promise<void> {
-  await nextcloudClient.rest<unknown>({ auth, method: 'PUT', path: `${cardPath({ board, stack, card })}/assignUser`, body: { userId: user } });
+  await nextcloudClient.rest({ auth, method: 'PUT', path: `${cardPath({ board, stack, card })}/assignUser`, body: { userId: user } });
 }
 
 async function addComment({ auth, card, message }: { auth: NextcloudAuthProps; card: number; message: string }): Promise<DeckComment> {
-  const data = await nextcloudClient.ocs<unknown>({ auth, method: 'POST', path: `/apps/deck/api/v1.0/cards/${card}/comments`, body: { message } });
+  const data = await nextcloudClient.ocs({ auth, method: 'POST', path: `/apps/deck/api/v1.0/cards/${card}/comments`, body: { message } });
   const record = asRecord(data);
   if (isNil(record) || typeof record['id'] !== 'number') {
     throw unexpected('comment');
