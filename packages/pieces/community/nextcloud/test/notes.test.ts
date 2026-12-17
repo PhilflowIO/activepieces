@@ -113,6 +113,14 @@ describe('append_to_note', () => {
     expect(puts(requests)).toHaveLength(2);
   });
 
+  it('refuses to append when Nextcloud leaves out the note text instead of overwriting it', async () => {
+    const withoutContent: Record<string, unknown> = { ...note(5) };
+    delete withoutContent['content'];
+    const requests = route(() => json(withoutContent));
+    await expect(run(appendToNoteAction, { note: 5, text: 'Added' })).rejects.toThrow('without the text of the note');
+    expect(puts(requests)).toHaveLength(0);
+  });
+
   it('falls back to the etag attribute and refuses read-only notes', async () => {
     const requests = route((request) => (request.method === 'GET' ? json(note(5, { content: '' })) : json(note(5, { content: 'Added' }))));
     await run(appendToNoteAction, { note: 5, text: 'Added' });

@@ -29,7 +29,7 @@ async function list({ auth, category }: { auth: NextcloudAuthProps; category?: s
     .sort((a, b) => b.modified - a.modified);
 }
 
-async function get({ auth, id }: { auth: NextcloudAuthProps; id: number }): Promise<{ note: Note; etag: string }> {
+async function get({ auth, id }: { auth: NextcloudAuthProps; id: number }): Promise<{ note: LoadedNote; etag: string }> {
   const response = await nextcloudClient.rest({ auth, method: 'GET', path: `${API}/${id}` });
   const note = requireNote(response.body);
   const header = response.headers['etag'];
@@ -70,7 +70,7 @@ function summarize({ auth, note, withContent }: { auth: NextcloudAuthProps; note
     favorite: note.favorite,
     readonly: note.readonly,
     modified: note.modified > 0 ? new Date(note.modified * 1000).toISOString() : null,
-    ...(withContent ? { content: note.content } : {}),
+    ...(withContent && !isNil(note.content) ? { content: note.content } : {}),
     url: noteUrl({ auth, id: note.id }),
   };
 }
@@ -96,12 +96,15 @@ async function tryAppend({ auth, id, text, separator }: { auth: NextcloudAuthPro
   }
 }
 
-function requireNote(value: unknown): Note {
+function requireNote(value: unknown): LoadedNote {
   const note = parseNote(value);
   if (isNil(note)) {
     throw new NextcloudApiError({ status: 0, message: 'Notes answered with something that is not a note. Check that the Notes app is up to date.' });
   }
-  return note;
+  if (isNil(note.content)) {
+    throw new NextcloudApiError({ status: 0, message: 'Notes answered without the text of the note, so nothing was changed. Check that the Notes app is up to date.' });
+  }
+  return { ...note, content: note.content };
 }
 
 function parseNote(value: unknown): Note | undefined {
@@ -116,7 +119,7 @@ function parseNote(value: unknown): Note | undefined {
     id: record['id'],
     title: typeof record['title'] === 'string' ? record['title'] : '',
     category: typeof record['category'] === 'string' ? record['category'] : '',
-    content: typeof record['content'] === 'string' ? record['content'] : '',
+    content: typeof record['content'] === 'string' ? record['content'] : undefined,
     favorite: record['favorite'] === true,
     readonly: record['readonly'] === true,
     modified: typeof record['modified'] === 'number' ? record['modified'] : 0,
@@ -130,12 +133,14 @@ export type Note = {
   id: number;
   title: string;
   category: string;
-  content: string;
+  content: string | undefined;
   favorite: boolean;
   readonly: boolean;
   modified: number;
   etag: string;
 };
+
+export type LoadedNote = Note & { content: string };
 
 export type NoteSummary = {
   id: number;
