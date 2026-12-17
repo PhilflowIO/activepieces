@@ -25,9 +25,14 @@ async function search({ auth, term, providerIds, limit }: SearchParams): Promise
   const perProvider = nextcloudClient.clampLimit({ value: limit, fallback: DEFAULT_LIMIT, max: MAX_LIMIT });
   const requested = unique(providerIds.map((id) => id.trim()).filter((id) => id.length > 0));
   const known = await providers(auth);
-  const targets = requested.length > 0
-    ? requested.map((id) => known.find((provider) => provider.id === id) ?? { id, appId: id, name: id, order: 0 })
-    : known;
+  const unknown = requested.filter((id) => !known.some((provider) => provider.id === id));
+  if (unknown.length > 0) {
+    throw new NextcloudApiError({
+      status: 0,
+      message: `Unknown search provider: ${unknown.join(', ')}. Use List Search Providers to see the IDs this Nextcloud offers.`,
+    });
+  }
+  const targets = requested.length > 0 ? known.filter((provider) => requested.includes(provider.id)) : known;
   const outcomes = await mapWithLimit({
     items: targets,
     limit: MAX_PARALLEL,

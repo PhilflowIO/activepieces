@@ -136,3 +136,19 @@ describe('unified search on a refused or throttled login', () => {
     expect(searches.length).toBeLessThanOrEqual(5);
   });
 });
+
+describe('unified search with chosen providers', () => {
+  it.each(['..', 'nope'])('rejects the provider ID %s that this Nextcloud does not offer, before searching', async (id) => {
+    const requests = mockFetch(() => reply({ body: ocsBody(PROVIDERS) }));
+    await expect(run(unifiedSearchAction, { term: 'x', providers: ['files', id] })).rejects.toThrow('Unknown search provider');
+    expect(requests.map((request) => request.url.pathname)).toEqual(['/ocs/v2.php/search/providers']);
+  });
+
+  it('searches only the chosen known providers', async () => {
+    const requests = mockFetch((request) =>
+      request.url.pathname === '/ocs/v2.php/search/providers' ? reply({ body: ocsBody(PROVIDERS) }) : reply({ body: ocsBody({ entries: [] }) }),
+    );
+    await run(unifiedSearchAction, { term: 'x', providers: ['files'] });
+    expect(requests.map((request) => request.url.pathname)).toEqual(['/ocs/v2.php/search/providers', '/ocs/v2.php/search/providers/files/search']);
+  });
+});
