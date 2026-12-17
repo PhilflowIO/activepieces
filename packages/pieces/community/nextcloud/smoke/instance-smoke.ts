@@ -41,9 +41,14 @@ async function main(): Promise<void> {
     call: () => act('unified_search', { term: 'Stammtisch', limit: 5 }),
     evidence: (result) => {
       const hits = list(field(result, 'results'));
-      return `${hits.length} hits, first url: ${String(field(hits[0], 'url') ?? '-')}`;
+      const external = hits.filter((hit) => !isNil(field(hit, 'externalUrl'))).length;
+      return `${hits.length} hits, first url: ${String(field(hits[0], 'url') ?? '-')}, external: ${external}`;
     },
-    check: (result) => list(field(result, 'results')).length >= 1,
+    check: (result) => {
+      const hits = list(field(result, 'results'));
+      const server = new URL(auth.props.serverUrl).host;
+      return hits.length >= 1 && hits.every((hit) => isNil(field(hit, 'url')) || new URL(String(field(hit, 'url'))).host === server);
+    },
   });
 
   await step({ name: 'create_folder /Raven-Test', call: () => act('create_folder', { folder: '/', name: 'Raven-Test', createParents: true }), evidence: (result) => `created=${String(field(result, 'created'))} fileId=${String(field(result, 'fileId'))}` });
@@ -54,13 +59,25 @@ async function main(): Promise<void> {
     call: () => act('upload_file', { folder: ALLOWED_FOLDER, fileName, text: `# Raven smoke\n\n${stamp}\n`, overwrite: false }),
     evidence: (result) => `fileId=${String(field(result, 'fileId'))} url=${String(field(result, 'url'))}`,
   });
+  await step({
+    name: 'upload_file overwrite without File Name (must be refused)',
+    call: () => refusal(() => act('upload_file', { folder: ALLOWED_FOLDER, text: 'must not be written', overwrite: true })),
+    evidence: (result) => String(result),
+    check: (result) => String(result).includes('Overwrite is on'),
+  });
+  await step({
+    name: 'list_folder with a padded path part (must be refused)',
+    call: () => refusal(() => act('list_folder', { folder: ALLOWED_FOLDER, subPath: 'x /y' })),
+    evidence: (result) => String(result),
+    check: (result) => String(result).includes('starts or ends with a space'),
+  });
   await step({ name: 'list_folder /Raven-Test', call: () => act('list_folder', { folder: ALLOWED_FOLDER }), evidence: (result) => `${list(field(result, 'entries') ?? result).length} entries`, check: (result) => JSON.stringify(result).includes(fileName) });
   await step({ name: 'read_file', call: () => act('read_file', { folder: ALLOWED_FOLDER, filePath: fileName }), evidence: (result) => `content matches=${String(String(field(result, 'content')).includes(stamp))}`, check: (result) => String(field(result, 'content')).includes(stamp) });
   await step({
     name: 'create_share_link (7 days)',
     call: () => act('create_share_link', { folder: ALLOWED_FOLDER, itemPath: fileName, expiresInDays: 7 }),
-    evidence: (result) => `url=${String(field(result, 'url'))} expiration=${String(field(result, 'expiration'))}`,
-    check: async (result) => (await fetch(String(field(result, 'url')), { redirect: 'follow' })).status === 200,
+    evidence: (result) => `url=${String(field(result, 'url'))} expiration=${String(field(result, 'expiration'))} permissions=${String(field(result, 'permissions'))} readOnly=${String(field(result, 'readOnly'))}`,
+    check: async (result) => field(result, 'readOnly') === true && (await fetch(String(field(result, 'url')), { redirect: 'follow' })).status === 200,
   });
   await step({
     name: 'trigger new_file_in_folder',
@@ -83,10 +100,26 @@ async function main(): Promise<void> {
   const card = await step({
     name: 'create_card Raven-Test/Offen, due Friday',
     call: () => act('create_card', { board: boardId, stack: field(open, 'id'), title: `Smoke ${stamp}`, description: `Protokoll: ${ALLOWED_FOLDER}/${fileName}`, duedate: due }),
-    evidence: (result) => `cardId=${String(field(result, 'id'))} duedate=${String(field(result, 'duedate'))} url=${String(field(result, 'url'))}`,
+    evidence: (result) => `cardId=${String(field(result, 'id'))} order=${String(field(result, 'order'))} column=${String(field(result, 'stackTitle'))} duedate=${String(field(result, 'duedate'))} url=${String(field(result, 'url'))}`,
+    check: (result) => field(result, 'stackTitle') === 'Offen',
   });
   const cardId = field(card, 'id');
-  await step({ name: 'update_card', call: () => act('update_card', { board: boardId, card: cardId, title: `Smoke ${stamp} (updated)` }), evidence: (result) => String(field(result, 'title')) });
+  await step({
+    name: 'update_card (empty description kept)',
+    call: () => act('update_card', { board: boardId, card: cardId, title: `Smoke ${stamp} (updated)`, description: '' }),
+    evidence: (result) => `${String(field(result, 'title'))} description=${String(field(result, 'description'))}`,
+    check: (result) => String(field(result, 'description')).startsWith('Protokoll:'),
+  });
+  const otherBoard = boards.find((entry) => field(entry, 'title') !== ALLOWED_BOARD);
+  const foreignStack = isNil(otherBoard) ? undefined : list(await act('list_stacks', { board: field(otherBoard, 'id') }).catch(() => undefined))[0];
+  if (!isNil(foreignStack)) {
+    await step({
+      name: 'create_card with a column of another board (must be refused)',
+      call: () => refusal(() => act('create_card', { board: boardId, stack: field(foreignStack, 'id'), title: `Smoke ${stamp} must not exist` })),
+      evidence: (result) => String(result),
+      check: (result) => String(result).includes('does not belong to board'),
+    });
+  }
   await step({ name: 'assign_card', call: () => act('assign_card', { board: boardId, card: cardId, user: auth.props.username }), evidence: (result) => JSON.stringify(field(result, 'assignedUsers') ?? field(result, 'alreadyAssigned')) });
   await step({ name: 'add_card_comment', call: () => act('add_card_comment', { board: boardId, card: cardId, message: 'Raven smoke comment' }), evidence: (result) => `commentId=${String(field(result, 'id'))}` });
   await step({ name: 'move_card → In Arbeit', call: () => act('move_card', { board: boardId, card: cardId, stack: field(doing, 'id') }), evidence: (result) => `stackId=${String(field(result, 'stackId'))}` });
@@ -211,6 +244,15 @@ async function step({ name, call, evidence, check }: StepParams): Promise<unknow
     }
     return undefined;
   }
+}
+
+async function refusal(call: () => Promise<unknown>): Promise<string> {
+  try {
+    await call();
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  throw new Error('was not refused');
 }
 
 function printReport(): void {
