@@ -6651,6 +6651,20 @@
         "tslib": "^2.3.0",
       },
     },
+    "packages/pieces/community/nextcloud": {
+      "name": "@activepieces/piece-nextcloud",
+      "version": "0.0.1",
+      "dependencies": {
+        "@activepieces/core-piece-types": "workspace:*",
+        "@activepieces/core-utils": "workspace:*",
+        "@activepieces/pieces-common": "workspace:*",
+        "@activepieces/pieces-framework": "workspace:*",
+      },
+      "devDependencies": {
+        "tslib": "2.6.2",
+        "vitest": "5.0.5",
+      },
+    },
     "packages/pieces/community/nifty": {
       "name": "@activepieces/piece-nifty",
       "version": "0.4.1",
@@ -12660,6 +12674,7 @@
 
     "@activepieces/piece-neverbounce": ["@activepieces/piece-neverbounce@workspace:packages/pieces/community/neverbounce"],
 
+    "@activepieces/piece-nextcloud": ["@activepieces/piece-nextcloud@workspace:packages/pieces/community/nextcloud"],
     "@activepieces/piece-nifty": ["@activepieces/piece-nifty@workspace:packages/pieces/community/nifty"],
 
     "@activepieces/piece-ninety": ["@activepieces/piece-ninety@workspace:packages/pieces/community/ninety"],

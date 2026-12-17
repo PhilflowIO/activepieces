@@ -1,0 +1,170 @@
+import { isNil } from '@activepieces/pieces-framework';
+import { NextcloudApiError, NextcloudAuthProps, nextcloudClient } from '../common/client';
+
+export const searchApi = {
+  providers,
+  search,
+};
+
+async function providers(auth: NextcloudAuthProps): Promise<SearchProvider[]> {
+  const data = await nextcloudClient.ocs<unknown>({ auth, method: 'GET', path: '/search/providers' });
+  if (!Array.isArray(data)) {
+    throw new NextcloudApiError({ status: 0, message: 'Nextcloud did not return a list of search providers.' });
+  }
+  return data
+    .flatMap((candidate) => toProvider(candidate))
+    .sort((left, right) => left.order - right.order || left.name.localeCompare(right.name));
+}
+
+async function search({ auth, term, providerIds, limit }: SearchParams): Promise<SearchOutcome> {
+  const trimmed = term.trim();
+  if (trimmed.length === 0) {
+    throw new NextcloudApiError({ status: 0, message: 'Enter a search term.' });
+  }
+  const perProvider = nextcloudClient.clampLimit({ value: limit, fallback: DEFAULT_LIMIT, max: MAX_LIMIT });
+  const requested = unique(providerIds.map((id) => id.trim()).filter((id) => id.length > 0));
+  const known = await providers(auth);
+  const targets = requested.length > 0
+    ? requested.map((id) => known.find((provider) => provider.id === id) ?? { id, appId: id, name: id, order: 0 })
+    : known;
+  const outcomes = await mapWithLimit({
+    items: targets,
+    limit: MAX_PARALLEL,
+    worker: (provider) => searchOne({ auth, provider, term: trimmed, limit: perProvider }),
+  });
+  return {
+    term: trimmed,
+    results: outcomes.flatMap((outcome) => (outcome.ok ? outcome.results : [])),
+    searchedProviders: outcomes.flatMap((outcome) =>
+      outcome.ok ? [{ provider: outcome.provider.id, name: outcome.provider.name, count: outcome.results.length, hasMore: outcome.hasMore }] : [],
+    ),
+    failedProviders: outcomes.flatMap((outcome) => (outcome.ok ? [] : [{ provider: outcome.provider.id, name: outcome.provider.name, error: outcome.error }])),
+  };
+}
+
+async function searchOne({ auth, provider, term, limit }: { auth: NextcloudAuthProps; provider: SearchProvider; term: string; limit: number }): Promise<ProviderOutcome> {
+  try {
+    const data = await nextcloudClient.ocs<unknown>({
+      auth,
+      method: 'GET',
+      path: `/search/providers/${encodeURIComponent(provider.id)}/search`,
+      query: { term, limit },
+    });
+    if (!isRecord(data)) {
+      return { ok: false, provider, error: 'Nextcloud did not return search results for this provider.' };
+    }
+    const entries = Array.isArray(data['entries']) ? data['entries'] : [];
+    const results = entries.flatMap((entry) => toResult({ auth, provider, entry }));
+    const hasMore = data['isPaginated'] === true && !isNil(data['cursor']) && results.length >= limit;
+    return { ok: true, provider, results, hasMore };
+  } catch (error) {
+    if (error instanceof NextcloudApiError && error.status === 401) {
+      throw error;
+    }
+    return { ok: false, provider, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function toProvider(candidate: unknown): SearchProvider[] {
+  if (!isRecord(candidate) || typeof candidate['id'] !== 'string') {
+    return [];
+  }
+  const id = candidate['id'];
+  return [{
+    id,
+    appId: typeof candidate['appId'] === 'string' ? candidate['appId'] : id,
+    name: typeof candidate['name'] === 'string' ? candidate['name'] : id,
+    order: typeof candidate['order'] === 'number' ? candidate['order'] : 0,
+  }];
+}
+
+function toResult({ auth, provider, entry }: { auth: NextcloudAuthProps; provider: SearchProvider; entry: unknown }): SearchResult[] {
+  if (!isRecord(entry)) {
+    return [];
+  }
+  return [{
+    provider: provider.id,
+    providerName: provider.name,
+    title: stringOr(entry['title']),
+    subline: stringOr(entry['subline']),
+    url: absoluteUrl({ auth, value: entry['resourceUrl'] }),
+    thumbnailUrl: absoluteUrl({ auth, value: entry['thumbnailUrl'] }),
+    attributes: isRecord(entry['attributes']) ? entry['attributes'] : {},
+  }];
+}
+
+function absoluteUrl({ auth, value }: { auth: NextcloudAuthProps; value: unknown }): string | undefined {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return nextcloudClient.webUrl(auth, trimmed);
+}
+
+async function mapWithLimit<T, R>({ items, limit, worker }: { items: T[]; limit: number; worker: (item: T) => Promise<R> }): Promise<R[]> {
+  const results: R[] = [];
+  let next = 0;
+  const lane = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await worker(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => lane()));
+  return results;
+}
+
+function unique(values: string[]): string[] {
+  return [...new Set(values)];
+}
+
+function stringOr(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const DEFAULT_LIMIT = 5;
+const MAX_LIMIT = 25;
+const MAX_PARALLEL = 5;
+
+export type SearchProvider = {
+  id: string;
+  appId: string;
+  name: string;
+  order: number;
+};
+
+export type SearchResult = {
+  provider: string;
+  providerName: string;
+  title: string;
+  subline: string;
+  url: string | undefined;
+  thumbnailUrl: string | undefined;
+  attributes: Record<string, unknown>;
+};
+
+export type SearchOutcome = {
+  term: string;
+  results: SearchResult[];
+  searchedProviders: { provider: string; name: string; count: number; hasMore: boolean }[];
+  failedProviders: { provider: string; name: string; error: string }[];
+};
+
+type SearchParams = {
+  auth: NextcloudAuthProps;
+  term: string;
+  providerIds: string[];
+  limit: number | undefined;
+};
+
+type ProviderOutcome =
+  | { ok: true; provider: SearchProvider; results: SearchResult[]; hasMore: boolean }
+  | { ok: false; provider: SearchProvider; error: string };

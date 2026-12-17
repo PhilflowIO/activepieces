@@ -1,0 +1,255 @@
+import { isNil } from '@activepieces/pieces-framework';
+import { NextcloudApiError, NextcloudAuthProps, nextcloudClient } from '../common/client';
+
+export const filesDav = {
+  list,
+  stat,
+  parseXml,
+  parseMultistatus,
+  toEntry,
+  fileIdFromHeader,
+  isNotFound,
+};
+
+async function list({ auth, user, path }: { auth: NextcloudAuthProps; user: string; path: string }): Promise<FolderListing> {
+  const folder = nextcloudClient.normalizePath(path);
+  const resources = await propfind({ auth, user, path: folder, depth: '1' });
+  const entries = resources.map((resource) => toEntry({ auth, resource }));
+  const self = entries.find((entry) => entry.path === folder);
+  if (!isNil(self) && self.type !== 'folder') {
+    throw new NextcloudApiError({ status: 0, message: `${folder} is a file, not a folder.` });
+  }
+  return {
+    folder: self,
+    entries: entries
+      .filter((entry) => entry.path !== folder)
+      .sort((left, right) => (left.type === right.type ? left.name.localeCompare(right.name) : left.type === 'folder' ? -1 : 1)),
+  };
+}
+
+async function stat({ auth, user, path }: { auth: NextcloudAuthProps; user: string; path: string }): Promise<FileEntry | undefined> {
+  try {
+    const resources = await propfind({ auth, user, path, depth: '0' });
+    const first = resources[0];
+    return isNil(first) ? undefined : toEntry({ auth, resource: first });
+  } catch (error) {
+    if (isNotFound(error)) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+async function propfind({ auth, user, path, depth }: { auth: NextcloudAuthProps; user: string; path: string; depth: '0' | '1' }): Promise<DavResource[]> {
+  const response = await nextcloudClient.send({
+    auth,
+    method: 'PROPFIND',
+    url: nextcloudClient.davFilesUrl({ auth, user, path }),
+    headers: { Depth: depth, 'Content-Type': 'application/xml; charset=utf-8', Accept: 'application/xml' },
+    body: PROPFIND_BODY,
+    responseType: 'text',
+  });
+  return parseMultistatus(typeof response.body === 'string' ? response.body : '');
+}
+
+function parseMultistatus(xml: string): DavResource[] {
+  const root = parseXml(xml);
+  const multistatus = root.children.find((node) => is({ node, ns: DAV, local: 'multistatus' }));
+  if (isNil(multistatus)) {
+    throw new NextcloudApiError({ status: 0, message: 'Nextcloud answered with something that is not a WebDAV listing. Check the Nextcloud address.' });
+  }
+  return multistatus.children
+    .filter((node) => is({ node, ns: DAV, local: 'response' }))
+    .flatMap((response) => {
+      const href = childText({ node: response, ns: DAV, local: 'href' }).trim();
+      if (href.length === 0) {
+        return [];
+      }
+      const props = response.children
+        .filter((node) => is({ node, ns: DAV, local: 'propstat' }))
+        .filter((propstat) => {
+          const status = childText({ node: propstat, ns: DAV, local: 'status' });
+          return status.length === 0 || /\s2\d\d(\s|$)/.test(status);
+        })
+        .flatMap((propstat) => propstat.children.filter((node) => is({ node, ns: DAV, local: 'prop' })))
+        .flatMap((prop) => prop.children);
+      return [{ href, props }];
+    });
+}
+
+function toEntry({ auth, resource }: { auth: NextcloudAuthProps; resource: DavResource }): FileEntry {
+  const path = pathFromHref(resource.href);
+  const prop = (ns: string, local: string): XmlNode | undefined => resource.props.find((node) => is({ node, ns, local }));
+  const text = (ns: string, local: string): string | undefined => {
+    const value = prop(ns, local)?.text.trim();
+    return isNil(value) || value.length === 0 ? undefined : value;
+  };
+  const isFolder = prop(DAV, 'resourcetype')?.children.some((node) => is({ node, ns: DAV, local: 'collection' })) ?? false;
+  const fileId = text(OC, 'fileid');
+  const size = isFolder ? toNumber(text(OC, 'size')) : toNumber(text(DAV, 'getcontentlength') ?? text(OC, 'size'));
+  const modified = text(DAV, 'getlastmodified');
+  const modifiedMs = isNil(modified) ? NaN : Date.parse(modified);
+  const segments = path.split('/').filter((segment) => segment.length > 0);
+  return {
+    name: segments[segments.length - 1] ?? '',
+    path,
+    type: isFolder ? 'folder' : 'file',
+    size,
+    contentType: isFolder ? undefined : text(DAV, 'getcontenttype'),
+    lastModified: Number.isNaN(modifiedMs) ? undefined : new Date(modifiedMs).toISOString(),
+    etag: text(DAV, 'getetag')?.replace(/^(W\/)?"|"$/g, ''),
+    fileId,
+    favorite: text(OC, 'favorite') === '1',
+    url: isNil(fileId) ? nextcloudClient.webUrl(auth, `/index.php/apps/files/?dir=${encodeURIComponent(isFolder ? path : parentOf(path))}`) : nextcloudClient.webUrl(auth, `/index.php/f/${fileId}`),
+  };
+}
+
+function pathFromHref(href: string): string {
+  const pathname = /^https?:\/\//i.test(href) ? new URL(href).pathname : href;
+  const marker = pathname.indexOf(FILES_MARKER);
+  const rest = marker >= 0 ? pathname.slice(marker + FILES_MARKER.length).split('/').slice(1) : pathname.split('/');
+  const decoded = rest.filter((segment) => segment.length > 0).map((segment) => safeDecode(segment));
+  return `/${decoded.join('/')}`;
+}
+
+function parentOf(path: string): string {
+  const segments = path.split('/').filter((segment) => segment.length > 0);
+  return `/${segments.slice(0, -1).join('/')}`;
+}
+
+function fileIdFromHeader(value: string | undefined): string | undefined {
+  const digits = isNil(value) ? undefined : /^(\d+)/.exec(value.trim())?.[1];
+  return isNil(digits) ? undefined : String(Number(digits));
+}
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof NextcloudApiError && error.status === 404;
+}
+
+function parseXml(xml: string): XmlNode {
+  const root: XmlNode = { ns: '', local: '#document', children: [], text: '' };
+  const stack: Frame[] = [{ node: root, scope: { xml: XML_NS } }];
+  const token = /<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<![A-Za-z][^>]*>|<\/([^\s>]+)\s*>|<([^\s/>!?]+)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|([^<]+)/g;
+  for (const match of xml.matchAll(token)) {
+    const top = stack[stack.length - 1];
+    const [, cdata, closing, opening, attributes, selfClosing, text] = match;
+    if (!isNil(cdata)) {
+      top.node.text += cdata;
+    } else if (!isNil(text)) {
+      top.node.text += decodeEntities(text);
+    } else if (!isNil(closing)) {
+      if (stack.length > 1) {
+        stack.pop();
+      }
+    } else if (!isNil(opening)) {
+      const scope = { ...top.scope, ...namespaceDeclarations(attributes ?? '') };
+      const separator = opening.indexOf(':');
+      const prefix = separator >= 0 ? opening.slice(0, separator) : '';
+      const node: XmlNode = { ns: scope[prefix] ?? '', local: separator >= 0 ? opening.slice(separator + 1) : opening, children: [], text: '' };
+      top.node.children.push(node);
+      if (selfClosing !== '/') {
+        stack.push({ node, scope });
+      }
+    }
+  }
+  return root;
+}
+
+function namespaceDeclarations(attributes: string): Record<string, string> {
+  const declarations: Record<string, string> = {};
+  for (const match of attributes.matchAll(/xmlns(?::([^\s=]+))?\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    declarations[match[1] ?? ''] = decodeEntities(match[2] ?? match[3] ?? '');
+  }
+  return declarations;
+}
+
+function decodeEntities(value: string): string {
+  return value.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, (whole, entity: string) => {
+    if (entity.startsWith('#x')) {
+      return String.fromCodePoint(parseInt(entity.slice(2), 16));
+    }
+    if (entity.startsWith('#')) {
+      return String.fromCodePoint(parseInt(entity.slice(1), 10));
+    }
+    return NAMED_ENTITIES[entity] ?? whole;
+  });
+}
+
+function is({ node, ns, local }: { node: XmlNode; ns: string; local: string }): boolean {
+  return node.ns === ns && node.local === local;
+}
+
+function childText({ node, ns, local }: { node: XmlNode; ns: string; local: string }): string {
+  return node.children.find((child) => is({ node: child, ns, local }))?.text ?? '';
+}
+
+function toNumber(value: string | undefined): number | undefined {
+  if (isNil(value)) {
+    return undefined;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function safeDecode(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+const DAV = 'DAV:';
+const OC = 'http://owncloud.org/ns';
+const NC = 'http://nextcloud.org/ns';
+const XML_NS = 'http://www.w3.org/XML/1998/namespace';
+const FILES_MARKER = '/remote.php/dav/files/';
+const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const PROPFIND_BODY = `<?xml version="1.0" encoding="UTF-8"?>
+<d:propfind xmlns:d="${DAV}" xmlns:oc="${OC}" xmlns:nc="${NC}">
+  <d:prop>
+    <d:getlastmodified/>
+    <d:getcontentlength/>
+    <d:getcontenttype/>
+    <d:resourcetype/>
+    <d:getetag/>
+    <oc:fileid/>
+    <oc:size/>
+    <oc:favorite/>
+  </d:prop>
+</d:propfind>`;
+
+export type FileEntry = {
+  name: string;
+  path: string;
+  type: 'file' | 'folder';
+  size: number | undefined;
+  contentType: string | undefined;
+  lastModified: string | undefined;
+  etag: string | undefined;
+  fileId: string | undefined;
+  favorite: boolean;
+  url: string;
+};
+
+export type FolderListing = {
+  folder: FileEntry | undefined;
+  entries: FileEntry[];
+};
+
+export type XmlNode = {
+  ns: string;
+  local: string;
+  children: XmlNode[];
+  text: string;
+};
+
+export type DavResource = {
+  href: string;
+  props: XmlNode[];
+};
+
+type Frame = {
+  node: XmlNode;
+  scope: Record<string, string>;
+};

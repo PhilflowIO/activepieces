@@ -1,0 +1,58 @@
+import { Store, isNil } from '@activepieces/pieces-framework';
+import { NextcloudAuthProps, nextcloudClient } from '../common/client';
+import { FileEntry, filesDav } from './dav';
+
+export const newFilePolling = {
+  onEnable,
+  poll,
+  test,
+};
+
+async function onEnable({ auth, path, store, isRepublish }: { auth: NextcloudAuthProps; path: string; store: Store; isRepublish: boolean | undefined }): Promise<void> {
+  if (isRepublish && !isNil(await store.get<PollingState>(STATE_KEY))) {
+    return;
+  }
+  const current = await currentFiles({ auth, path });
+  await store.put(STATE_KEY, snapshot(current));
+}
+
+async function poll({ auth, path, store }: { auth: NextcloudAuthProps; path: string; store: Store }): Promise<NewFile[]> {
+  const current = await currentFiles({ auth, path });
+  const state = await store.get<PollingState>(STATE_KEY);
+  await store.put(STATE_KEY, snapshot(current));
+  if (isNil(state) || !Array.isArray(state.known)) {
+    return [];
+  }
+  const known = new Set(state.known);
+  return current
+    .filter((entry) => !known.has(entry.id))
+    .sort((left, right) => (left.lastModified ?? '').localeCompare(right.lastModified ?? ''));
+}
+
+async function test({ auth, path }: { auth: NextcloudAuthProps; path: string }): Promise<NewFile[]> {
+  const current = await currentFiles({ auth, path });
+  return current
+    .sort((left, right) => (right.lastModified ?? '').localeCompare(left.lastModified ?? ''))
+    .slice(0, TEST_ITEMS);
+}
+
+async function currentFiles({ auth, path }: { auth: NextcloudAuthProps; path: string }): Promise<NewFile[]> {
+  const user = await nextcloudClient.userId(auth);
+  const listing = await filesDav.list({ auth, user, path });
+  return listing.entries.flatMap((entry) => (entry.type === 'file' && !isNil(entry.fileId) ? [{ id: entry.fileId, ...entry }] : []));
+}
+
+function snapshot(files: NewFile[]): PollingState {
+  const ids = files.map((file) => file.id).sort((left, right) => Number(right) - Number(left));
+  return { known: ids.slice(0, MAX_KNOWN) };
+}
+
+const STATE_KEY = 'nextcloud_new_file_in_folder';
+const MAX_KNOWN = 10000;
+const TEST_ITEMS = 5;
+
+export type NewFile = FileEntry & { id: string };
+
+type PollingState = {
+  known: string[];
+};
