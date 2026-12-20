@@ -10,6 +10,7 @@ import { findIssueAction } from '../src/lib/actions/find-issue';
 import { getIssueAction } from '../src/lib/actions/get-issue';
 import { listOrgIssuesAction } from '../src/lib/actions/list-org-issues';
 import { listRepoIssuesAction } from '../src/lib/actions/list-repo-issues';
+import { updateIssueAction } from '../src/lib/actions/update-issue';
 import { forgejoAuth } from '../src/lib/auth';
 import { forgejoClient } from '../src/lib/common/client';
 
@@ -38,9 +39,9 @@ afterEach(() => {
 });
 
 describe('the piece', () => {
-  it('offers exactly the nine actions and no trigger', () => {
+  it('offers exactly the ten actions and no trigger', () => {
     expect(Object.keys(forgejo.actions()).sort()).toEqual(
-      ['add_dependency', 'add_label', 'create_comment', 'create_epic', 'create_issue', 'find_issue', 'get_issue', 'list_org_issues', 'list_repo_issues'],
+      ['add_dependency', 'add_label', 'create_comment', 'create_epic', 'create_issue', 'find_issue', 'get_issue', 'list_org_issues', 'list_repo_issues', 'update_issue'],
     );
     expect(Object.keys(forgejo.triggers())).toEqual([]);
   });
@@ -57,11 +58,12 @@ describe('the piece', () => {
       create_comment: 'WRITE',
       add_label: 'WRITE',
       add_dependency: 'WRITE',
+      update_issue: 'WRITE',
     });
   });
 
   it('names owner and repository as parameters of every repository action', () => {
-    for (const action of [findIssueAction, getIssueAction, listRepoIssuesAction, createIssueAction, createEpicAction, createCommentAction, addLabelAction, addDependencyAction]) {
+    for (const action of [findIssueAction, getIssueAction, listRepoIssuesAction, createIssueAction, createEpicAction, createCommentAction, addLabelAction, addDependencyAction, updateIssueAction]) {
       expect(Object.keys(action.props)).toEqual(expect.arrayContaining(['owner', 'repo']));
     }
   });
@@ -243,6 +245,26 @@ describe('write actions', () => {
     await run(createCommentAction, { owner: 'acme', repo: 'web', number: 5, body: 'Done' });
     expect(requests(spy)).toEqual([expect.objectContaining({ method: HttpMethod.POST, url: `${API}/repos/acme/web/issues/5/comments`, body: { body: 'Done' } })]);
     await expect(run(createCommentAction, { owner: 'acme', repo: 'web', number: 0, body: 'x' })).rejects.toThrow('at least 1');
+  });
+
+  it('updates exactly the title and text it is given, with one PATCH and never the labels', async () => {
+    const spy = vi.spyOn(httpClient, 'sendRequest').mockResolvedValue(ok(issue(7, 'Export')));
+    await run(updateIssueAction, { owner: 'acme', repo: 'web', number: 7, body: 'Siehe #8.\n' });
+    await run(updateIssueAction, { owner: 'acme', repo: 'web', number: 7, title: ' Export nach #8 ' });
+    await run(updateIssueAction, { owner: 'acme', repo: 'web', number: 7, title: 'A', body: '' });
+    expect(requests(spy)).toEqual([
+      expect.objectContaining({ method: HttpMethod.PATCH, url: `${API}/repos/acme/web/issues/7`, body: { body: 'Siehe #8.\n' } }),
+      expect.objectContaining({ method: HttpMethod.PATCH, url: `${API}/repos/acme/web/issues/7`, body: { title: 'Export nach #8' } }),
+      expect.objectContaining({ method: HttpMethod.PATCH, url: `${API}/repos/acme/web/issues/7`, body: { title: 'A', body: '' } }),
+    ]);
+  });
+
+  it('refuses an update without anything to change or with an empty title, before any call', async () => {
+    const spy = vi.spyOn(httpClient, 'sendRequest');
+    await expect(run(updateIssueAction, { owner: 'acme', repo: 'web', number: 7 })).rejects.toThrow('new title or a new text');
+    await expect(run(updateIssueAction, { owner: 'acme', repo: 'web', number: 7, title: '  ' })).rejects.toThrow('must not be empty');
+    await expect(run(updateIssueAction, { owner: 'acme', repo: 'web', number: -1, body: 'x' })).rejects.toThrow('at least 1');
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it('adds labels by name and refuses an empty list', async () => {
