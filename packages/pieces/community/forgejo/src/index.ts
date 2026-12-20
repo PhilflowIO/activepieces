@@ -8,6 +8,7 @@ import { findIssueAction } from './lib/actions/find-issue';
 import { getIssueAction } from './lib/actions/get-issue';
 import { listOrgIssuesAction } from './lib/actions/list-org-issues';
 import { listRepoIssuesAction } from './lib/actions/list-repo-issues';
+import { updateIssueAction } from './lib/actions/update-issue';
 import { forgejoAuth } from './lib/auth';
 
 export const forgejo = createPiece({
@@ -26,6 +27,7 @@ export const forgejo = createPiece({
     createIssueAction,
     createEpicAction,
     createCommentAction,
+    updateIssueAction,
     addLabelAction,
     addDependencyAction,
   ],
