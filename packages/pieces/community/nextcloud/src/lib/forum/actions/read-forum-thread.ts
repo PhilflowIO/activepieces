@@ -9,18 +9,18 @@ export const readForumThreadAction = createAction({
   name: 'read_forum_thread',
   classification: 'READ',
   displayName: 'Read Forum Thread',
-  description: 'Read-only: reads the posts of a Forum thread, oldest first.',
+  description: 'Read-only: reads a Forum thread, oldest post first. Of a long thread, the opening post and the newest posts.',
   audience: 'both',
   aiMetadata: {
     description:
-      'Read-only. Returns one Forum thread with its title, category and link, and its posts in the order they were written, the opening post first: post ID, author, time, the post it answers and the content as plain text without formatting codes. Deleted posts are left out. Does not count as a view, does not mark the thread as read and changes nothing in Nextcloud.',
+      'Read-only. Returns one Forum thread with its title, category and link, and its posts in the order they were written, the opening post first: post ID, author, time, the post it answers and the content as plain text without formatting codes. Deleted posts are left out. A thread with more posts than Limit gives its opening post and its newest posts; olderPostsOmitted then says how many posts between them are missing and total how many the thread has. Without these two fields the thread is complete. Does not count as a view, does not mark the thread as read and changes nothing in Nextcloud.',
     idempotent: true,
   },
   props: {
     thread: forumProps.thread(),
     limit: Property.Number({
       displayName: 'Limit',
-      description: 'How many posts to return from the start of the thread, at most 200.',
+      description: 'How many posts to return, at most 200. Of a longer thread you get the opening post and the newest posts.',
       required: false,
       defaultValue: 50,
     }),
@@ -29,14 +29,15 @@ export const readForumThreadAction = createAction({
     const connection = nextcloudConnection.toProps(auth);
     const thread = forumApi.threadId(propsValue.thread);
     const details = await forumApi.getThread({ auth: connection, thread });
-    const posts = await forumApi.listPosts({
+    const { posts, total } = await forumApi.newestPosts({
       auth: connection,
-      thread,
+      thread: details,
       limit: nextcloudClient.clampLimit({ value: propsValue.limit, fallback: 50, max: 200 }),
     });
     return {
       thread: forumApi.summarizeThread({ auth: connection, thread: details }),
       order: 'oldest first',
+      ...(total > posts.length ? { total, olderPostsOmitted: total - posts.length } : {}),
       posts: posts.map((post) => ({
         id: post.id,
         author: post.author,

@@ -65,6 +65,44 @@ function post(id: number, overrides: Record<string, unknown> = {}) {
   };
 }
 
+function range(from: number, to: number): number[] {
+  return Array.from({ length: to - from + 1 }, (_, index) => from + index);
+}
+
+// The posts route of the Forum app: pages run over the replies to the thread, and an answer to a reply comes with the page of that reply.
+function mockThread({ topLevel, nested = [], deleted = [] }: { topLevel: number[]; nested?: { id: number; parentPostId: number }[]; deleted?: number[] }) {
+  const gone = (id: number) => (deleted.includes(id) ? { deletedAt: 1797000000, contentRaw: '' } : {});
+  const last = Math.max(...topLevel, ...nested.map((entry) => entry.id));
+  return mockFetch((request) => {
+    if (request.url.pathname === `${BASE}/threads/7`) {
+      return reply({ body: ocsBody(thread(7, { postCount: topLevel.length + nested.length - deleted.length, lastPostId: last })) });
+    }
+    const perPage = Number(request.url.searchParams.get('perPage'));
+    const wanted = Number(request.url.searchParams.get('postId') ?? 0);
+    const root = nested.find((entry) => entry.id === wanted)?.parentPostId ?? wanted;
+    const totalPages = Math.max(1, Math.ceil(topLevel.length / perPage));
+    const asked = Number(request.url.searchParams.get('page')) || Math.floor(topLevel.indexOf(root) / perPage) + 1;
+    const page = Math.min(Math.max(1, asked), totalPages);
+    const roots = topLevel.slice((page - 1) * perPage, page * perPage);
+    return reply({
+      body: ocsBody({
+        firstPost: post(1, { isFirstPost: true }),
+        replies: roots.map((id) => post(id, gone(id))),
+        nestedReplies: nested.filter((entry) => roots.includes(entry.parentPostId)).map(({ id, parentPostId }) => post(id, { parentPostId, ...gone(id) })),
+        pagination: { page, perPage, total: topLevel.length, totalPages },
+      }),
+    });
+  });
+}
+
+async function readThread(props: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  return (await run(readForumThreadAction, { thread: 7, ...props })) as Record<string, unknown>;
+}
+
+function idsOf(result: Record<string, unknown>): number[] {
+  return (result['posts'] as { id: number }[]).map((entry) => entry.id);
+}
+
 describe('list_forum_categories', () => {
   it('flattens the header groups into categories with links', async () => {
     const recorded = mockFetch(() => reply({ body: CATEGORIES }));
@@ -160,6 +198,70 @@ describe('read_forum_thread', () => {
         expect.objectContaining({ id: 5 }),
       ],
     });
+  });
+
+  it('returns a thread as long as the limit whole, without a word of omission', async () => {
+    mockThread({ topLevel: range(2, 50) });
+    const result = await readThread();
+    expect(idsOf(result)).toEqual(range(1, 50));
+    expect(Object.keys(result)).toEqual(['thread', 'order', 'posts']);
+  });
+
+  it('leaves out the oldest replies of a thread one post longer than the limit', async () => {
+    mockThread({ topLevel: range(2, 51) });
+    const result = await readThread();
+    expect(idsOf(result)).toEqual([1, ...range(3, 51)]);
+    expect(result).toMatchObject({ order: 'oldest first', total: 51, olderPostsOmitted: 1 });
+  });
+
+  it('reaches the newest of 201 posts, by default and with the highest limit', async () => {
+    mockThread({ topLevel: range(2, 201) });
+    const result = await readThread();
+    expect(idsOf(result)).toEqual([1, ...range(153, 201)]);
+    expect(result).toMatchObject({ total: 201, olderPostsOmitted: 151 });
+    const most = await readThread({ limit: 500 });
+    expect(idsOf(most)).toEqual([1, ...range(3, 201)]);
+    expect(most).toMatchObject({ total: 201, olderPostsOmitted: 1 });
+  });
+
+  it('finds the newest post where it answers an old one, on the page of that one', async () => {
+    mockThread({ topLevel: range(2, 201), nested: [{ id: 202, parentPostId: 2 }] });
+    const result = await readThread({ limit: 3 });
+    expect(idsOf(result)).toEqual([1, 201, 202]);
+    expect(result).toMatchObject({ total: 202, olderPostsOmitted: 199 });
+  });
+
+  it('gives the newest post alone for a limit of one', async () => {
+    mockThread({ topLevel: range(2, 9) });
+    expect(idsOf(await readThread({ limit: 1 }))).toEqual([9]);
+  });
+
+  it('counts deleted posts neither as shown nor as left out', async () => {
+    mockThread({ topLevel: range(2, 60), deleted: range(2, 20) });
+    const result = await readThread({ limit: 10 });
+    expect(idsOf(result)).toEqual([1, ...range(52, 60)]);
+    expect(result).toMatchObject({ total: 41, olderPostsOmitted: 31 });
+  });
+
+  it('reads the start, the end and the page of the last post of a thread too long to read whole', async () => {
+    const recorded = mockThread({ topLevel: range(2, 3001), nested: [{ id: 3002, parentPostId: 1500 }] });
+    const result = await readThread({ limit: 3 });
+    expect(idsOf(result)).toEqual([1, 3001, 3002]);
+    expect(result).toMatchObject({ total: 3002, olderPostsOmitted: 2999 });
+    const pages = recorded.filter((request) => request.url.pathname === `${BASE}/threads/7/posts`);
+    expect(pages.length).toBeLessThanOrEqual(10);
+    expect(pages.some((request) => request.url.searchParams.get('postId') === '3002')).toBe(true);
+  });
+
+  it('shows a post once that moved to another page while the thread was read', async () => {
+    mockFetch((request) => {
+      if (request.url.pathname === `${BASE}/threads/7`) {
+        return reply({ body: ocsBody(thread(7)) });
+      }
+      const page = Number(request.url.searchParams.get('page'));
+      return reply({ body: ocsBody({ firstPost: post(1, { isFirstPost: true }), replies: page === 1 ? [post(2), post(3)] : [post(3), post(4)], nestedReplies: [], pagination: { page, totalPages: 2 } }) });
+    });
+    expect(idsOf(await readThread())).toEqual([1, 2, 3, 4]);
   });
 
   it('keeps the original error when the app exists but the thread is not visible', async () => {

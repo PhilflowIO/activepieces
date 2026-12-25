@@ -5,7 +5,7 @@ export const forumApi = {
   listCategories,
   listThreads,
   getThread,
-  listPosts,
+  newestPosts,
   createReply,
   summarizeThread,
   threadId,
@@ -42,9 +42,16 @@ async function getThread({ auth, thread }: { auth: NextcloudAuthProps; thread: n
   return toThread(data);
 }
 
-async function listPosts({ auth, thread, limit }: { auth: NextcloudAuthProps; thread: number; limit: number }): Promise<ForumPost[]> {
-  const collected = await collectPosts({ auth, thread, limit, page: 1, found: [] });
-  return collected.sort((left, right) => left.createdAt - right.createdAt || left.id - right.id).slice(0, limit);
+async function newestPosts({ auth, thread, limit }: { auth: NextcloudAuthProps; thread: ForumThread; limit: number }): Promise<{ posts: ForumPost[]; total: number }> {
+  const { posts, whole } = await collectPosts({ auth, thread });
+  // The app counts the replies of a thread, without the opening post.
+  const total = whole ? posts.length : Math.max(posts.length, thread.postCount + 1);
+  if (posts.length <= limit) {
+    return { posts, total };
+  }
+  const opening = limit > 1 ? posts.filter((post) => post.isFirstPost) : [];
+  const newest = posts.filter((post) => !opening.includes(post)).slice(opening.length - limit);
+  return { posts: [...opening, ...newest], total };
 }
 
 async function createReply({ auth, thread, content, parentPostId }: { auth: NextcloudAuthProps; thread: number; content: string; parentPostId?: number }): Promise<ForumPost> {
@@ -94,22 +101,45 @@ function categoryId(value: unknown): number {
   return positiveId({ value, label: 'Category' });
 }
 
-async function collectPosts({ auth, thread, limit, page, found }: { auth: NextcloudAuthProps; thread: number; limit: number; page: number; found: ForumPost[] }): Promise<ForumPost[]> {
-  const data = await call({ auth, method: 'GET', path: `/threads/${thread}/posts`, query: { page, perPage: PAGE_SIZE } });
-  if (!values.isRecord(data)) {
-    return found;
+/*
+ * The pages of a thread run over the replies to the thread itself. An answer to
+ * a reply comes with the page of that reply, so the newest post can stand on any
+ * page, and only reading all of them finds it. A thread too long for that is
+ * read from its start, its end and the page of the post the app calls its last.
+ */
+async function collectPosts({ auth, thread }: { auth: NextcloudAuthProps; thread: ForumThread }): Promise<{ posts: ForumPost[]; whole: boolean }> {
+  const first = await readPage({ auth, thread: thread.id, page: 1 });
+  const whole = first.totalPages <= MAX_PAGES;
+  const from = whole ? 2 : first.totalPages - MAX_PAGES + 3;
+  const pages = [first];
+  for (let page = from; page <= first.totalPages; page++) {
+    pages.push(await readPage({ auth, thread: thread.id, page }));
   }
-  const first = page === 1 && values.isRecord(data['firstPost']) ? [data['firstPost']] : [];
+  if (!whole && thread.lastPostId !== null && !pages.some((page) => page.posts.some((post) => post.id === thread.lastPostId))) {
+    pages.push(await readPage({ auth, thread: thread.id, page: 0, showing: thread.lastPostId }));
+  }
+  const byId = new Map(pages.flatMap((page) => page.posts).map((post) => [post.id, post]));
+  return { posts: [...byId.values()].sort((left, right) => left.createdAt - right.createdAt || left.id - right.id), whole };
+}
+
+async function readPage({ auth, thread, page, showing }: { auth: NextcloudAuthProps; thread: number; page: number; showing?: number }): Promise<{ posts: ForumPost[]; totalPages: number }> {
+  const data = await call({
+    auth,
+    method: 'GET',
+    path: `/threads/${thread}/posts`,
+    query: { page, perPage: PAGE_SIZE, ...(showing === undefined ? {} : { postId: showing }) },
+  });
+  if (!values.isRecord(data)) {
+    return { posts: [], totalPages: 1 };
+  }
+  const opening = page === 1 ? [data['firstPost']] : [];
   const replies = Array.isArray(data['replies']) ? data['replies'] : [];
   const nested = Array.isArray(data['nestedReplies']) ? data['nestedReplies'] : [];
-  const posts = [...first, ...replies, ...nested].filter(values.isRecord).filter((entry) => isNilValue(entry['deletedAt'])).map((entry) => toPost(entry));
-  const all = [...found, ...posts];
   const pagination = values.isRecord(data['pagination']) ? data['pagination'] : {};
-  const totalPages = values.numberOf(pagination['totalPages']) ?? 1;
-  if (all.length >= limit || page >= totalPages || page >= MAX_PAGES) {
-    return all;
-  }
-  return collectPosts({ auth, thread, limit, page: page + 1, found: all });
+  return {
+    posts: [...opening, ...replies, ...nested].filter(values.isRecord).filter((entry) => isNilValue(entry['deletedAt'])).map((entry) => toPost(entry)),
+    totalPages: values.numberOf(pagination['totalPages']) ?? 1,
+  };
 }
 
 async function requirePostInThread({ auth, thread, post }: { auth: NextcloudAuthProps; thread: number; post: number }): Promise<void> {
@@ -169,6 +199,7 @@ function toThread(entry: Record<string, unknown>): ForumThread {
     authorId: values.textOf(entry['authorId']) ?? '',
     author: displayName({ author: entry['author'], fallback: values.textOf(entry['authorId']) ?? '' }),
     postCount: values.numberOf(entry['postCount']) ?? 0,
+    lastPostId: values.numberOf(entry['lastPostId']) ?? null,
     viewCount: values.numberOf(entry['viewCount']) ?? 0,
     isPinned: entry['isPinned'] === true,
     isLocked: entry['isLocked'] === true,
@@ -234,7 +265,7 @@ function isNilValue(value: unknown): boolean {
 const FORUM_BASE = '/apps/forum/api';
 const ALL_THREADS_LIMIT = 200;
 const CATEGORY_PAGE_SIZE = 100;
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
 
 type CallParams = {
@@ -265,6 +296,7 @@ export type ForumThread = {
   authorId: string;
   author: string;
   postCount: number;
+  lastPostId: number | null;
   viewCount: number;
   isPinned: boolean;
   isLocked: boolean;
