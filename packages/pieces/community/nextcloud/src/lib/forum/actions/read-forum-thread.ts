@@ -13,7 +13,7 @@ export const readForumThreadAction = createAction({
   audience: 'both',
   aiMetadata: {
     description:
-      'Read-only. Returns one Forum thread with its title, category and link, and its posts in the order they were written, the opening post first: post ID, author, time, the post it answers and the content as plain text without formatting codes. Deleted posts are left out. A thread with more posts than Limit gives its opening post and its newest posts; olderPostsOmitted then says how many posts between them are missing and total how many the thread has. Without these two fields the thread is complete. Does not count as a view, does not mark the thread as read and changes nothing in Nextcloud.',
+      'Read-only. Returns one Forum thread with its title, category and link, and its posts in the order they were written, the opening post first: post ID, author, time, the post it answers and the content as plain text without formatting codes. Deleted posts are left out. A thread with more posts than Limit gives its opening post and its newest posts; olderPostsOmitted then says how many posts between them are missing and total how many the thread has. Without these two fields the thread is complete. A Limit of 1 gives the newest post alone. In a thread with more than 1000 direct replies, recent answers to older replies can be missing, never the newest post. Does not count as a view, does not mark the thread as read and changes nothing in Nextcloud.',
     idempotent: true,
   },
   props: {

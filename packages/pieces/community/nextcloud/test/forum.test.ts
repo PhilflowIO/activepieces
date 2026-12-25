@@ -70,7 +70,7 @@ function range(from: number, to: number): number[] {
 }
 
 // The posts route of the Forum app: pages run over the replies to the thread, and an answer to a reply comes with the page of that reply.
-function mockThread({ topLevel, nested = [], deleted = [] }: { topLevel: number[]; nested?: { id: number; parentPostId: number }[]; deleted?: number[] }) {
+function mockThread({ topLevel, nested = [], deleted = [], opening = true }: { topLevel: number[]; nested?: { id: number; parentPostId: number }[]; deleted?: number[]; opening?: boolean }) {
   const gone = (id: number) => (deleted.includes(id) ? { deletedAt: 1797000000, contentRaw: '' } : {});
   const last = Math.max(...topLevel, ...nested.map((entry) => entry.id));
   return mockFetch((request) => {
@@ -86,7 +86,7 @@ function mockThread({ topLevel, nested = [], deleted = [] }: { topLevel: number[
     const roots = topLevel.slice((page - 1) * perPage, page * perPage);
     return reply({
       body: ocsBody({
-        firstPost: post(1, { isFirstPost: true }),
+        firstPost: opening ? post(1, { isFirstPost: true }) : null,
         replies: roots.map((id) => post(id, gone(id))),
         nestedReplies: nested.filter((entry) => roots.includes(entry.parentPostId)).map(({ id, parentPostId }) => post(id, { parentPostId, ...gone(id) })),
         pagination: { page, perPage, total: topLevel.length, totalPages },
@@ -251,6 +251,13 @@ describe('read_forum_thread', () => {
     const pages = recorded.filter((request) => request.url.pathname === `${BASE}/threads/7/posts`);
     expect(pages.length).toBeLessThanOrEqual(10);
     expect(pages.some((request) => request.url.searchParams.get('postId') === '3002')).toBe(true);
+  });
+
+  it('does not count a deleted opening post in a thread too long to read whole', async () => {
+    mockThread({ topLevel: range(2, 1502), opening: false });
+    const result = await readThread({ limit: 10 });
+    expect(idsOf(result)).toEqual(range(1493, 1502));
+    expect(result).toMatchObject({ total: 1501, olderPostsOmitted: 1491 });
   });
 
   it('shows a post once that moved to another page while the thread was read', async () => {

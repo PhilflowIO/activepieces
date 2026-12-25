@@ -44,8 +44,8 @@ async function getThread({ auth, thread }: { auth: NextcloudAuthProps; thread: n
 
 async function newestPosts({ auth, thread, limit }: { auth: NextcloudAuthProps; thread: ForumThread; limit: number }): Promise<{ posts: ForumPost[]; total: number }> {
   const { posts, whole } = await collectPosts({ auth, thread });
-  // The app counts the replies of a thread, without the opening post.
-  const total = whole ? posts.length : Math.max(posts.length, thread.postCount + 1);
+  // The app counts the replies of a thread, without the opening post, which may be deleted.
+  const total = whole ? posts.length : Math.max(posts.length, thread.postCount + posts.filter((post) => post.isFirstPost).length);
   if (posts.length <= limit) {
     return { posts, total };
   }
