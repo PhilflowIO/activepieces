@@ -43,6 +43,21 @@ After you upgrade a ServiceNow step to 0.4.0:
 - Send Email steps with a plain-text body: put `<br>` where you want a new line.
 - Search Knowledge Articles steps that need more than 20 articles: set **Limit**, up to 100.
 
+#### Podio 0.4.0: Custom API Call only sends to podio.com, and some steps stop instead of dropping a value
+
+Existing steps keep their version and do not change until you upgrade them. After you upgrade:
+
+- **Custom API Call** sends your access token only to `https` addresses on `podio.com`. A full URL that starts with `http://` or points to another host now stops the step.
+- **Create Item** and **Update Item** stop when a link field holds a web address. It needs the ID of a link already added to Podio. Before, the value was left out and the step succeeded.
+- **Create Item** and **Create Task** stop when the reminder is not a number of minutes. **Create Item**, **Update Item** and **Create Task** stop when a weekly or monthly recurrence has no `config`. Before, these values were left out.
+- **Update Item** stops with "Nothing to update" when no field is filled in.
+- **Fields by ID** in **Create Item** and **Update Item** sends a value written as a JSON list or object, such as `[1, 2]`, as a list or object instead of as text.
+
+#### What you need to do
+
+- Custom API Call steps with a full URL: use `https://api.podio.com/...`, or a path such as `/org/`. For another host, use the HTTP piece.
+- Create Item and Update Item steps that fill a link field with a web address: add the link to Podio first with a `POST /embed/` Custom API Call, then map its `embed_id`.
+
 #### Backblaze 0.2.0: Upload File and Read File are no longer AI agent tools
 
 The Backblaze **Upload File** and **Read File** actions are now shown only in the flow builder; AI agents and MCP clients get the new **List Files**, **Get File Metadata**, **Read File**, **Upload File**, **Copy File** and **Delete File** tools instead. Their names and inputs are unchanged, so existing flows keep working.
@@ -51,6 +66,20 @@ After you upgrade:
 
 - **Upload File** returns its `url` in path style (`https://s3.<region>.backblazeb2.com/<bucket>/<key>`), and returns `null` when no Backblaze endpoint or region is set.
 - The **New File** trigger's Folder Path matches only that folder (`docs` no longer matches `docs-old/...`, and `img` no longer matches `img123.png`). It starts fresh when you publish the flow with 0.2.0: files already in the bucket do not start a run, including any uploaded since the old trigger last checked. If you uploaded files just before publishing, check whether they started a run. A bucket or folder with more than 50,000 files makes the trigger fail, so set a narrower Folder Path there. A file that appears with an upload time more than 24 hours older than the newest one, for example from bucket replication, does not start a run.
+
+#### Google Chat 0.2.0: triggers start one run per message, and Send a Message stops instead of posting to the wrong place
+
+Existing steps keep their version and do not change until you upgrade them. After you upgrade a Google Chat step:
+
+- **New Message** and **New Mention** start one run for each message when Google sends several messages together. Each run has the message under `message`. Before, New Message started one run with a `messages` list, and New Mention started none.
+- **New Message** no longer starts a run for Google's notices about the subscription itself, such as the reminder before it expires.
+- **Send a Message** stops when **Send as Private Message** is on without a recipient. Before, the message was posted to the whole space.
+- **Send a Message** stops when **Reply Behavior** is set to reply only and **Thread** is empty. Before, it posted a new message.
+
+#### What you need to do
+
+- New Message flows that read the `messages` list: read `message` instead. A loop over the list is no longer needed.
+- Send a Message steps with **Send as Private Message** on and no recipient: turn it off if the whole space should see the message.
 
 #### Pinterest 0.4.0: the New Board and New Follower triggers check every page, and some steps return different results
 
@@ -72,6 +101,18 @@ After you upgrade:
 - If a flow uses **Create Pin** with product tags: check that each tag is a public product Pin from a website you claimed on Pinterest. Otherwise the step now fails.
 - If a flow uses **List Following** or **List Pins**: check that the steps after it still fit the new results.
 - If your server does not run in UTC: turn flows that use **New Board** or **New Pin on Board** off and on again after the upgrade. Otherwise they can repeat or skip a few hours of items once.
+
+#### Qdrant 0.5.0: Search Points uses the Negative Embedding, and Delete Points stops on an empty filter
+
+Existing steps keep their version and do not change until you upgrade them. After you upgrade a Qdrant step:
+
+- **Search Points** uses the **Negative Embedding**, so a step that has one returns different points. Before, it was ignored. The step stops when the Negative Embedding does not have the same number of dimensions as the Embedding.
+- **Delete Points** by filter stops, and deletes nothing, when **Must Have** and **Must Not Have** are both empty. It also stops when a mapped **Select Points By** is not exactly `Ids` or `Filtering`. Before, both cases deleted every point in the collection.
+
+#### What you need to do
+
+- Search Points steps with a Negative Embedding: check the new results, or remove the Negative Embedding to keep the old ones.
+- Delete Points steps that were meant to empty a collection: use **Delete Collection** instead. **Add Points to Collection** creates the collection again when it does not exist.
 
 #### Groq 0.7.0: Transcribe Audio and Translate Audio return an object when Response Format is Text
 
