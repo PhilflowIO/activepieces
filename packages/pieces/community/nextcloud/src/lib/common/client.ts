@@ -239,7 +239,8 @@ function isOcsEnvelope(value: unknown): value is { ocs: { data: unknown } } {
 }
 
 function describeUnreachable({ auth, reason }: { auth: NextcloudAuthProps; reason: string }): string {
-  return repeatsLogin({ auth, text: reason }) ? 'Nextcloud could not be reached.' : `Nextcloud could not be reached: ${reason}`;
+  const shown = reason.slice(0, 500);
+  return repeatsLogin({ auth, text: shown }) ? 'Nextcloud could not be reached.' : `Nextcloud could not be reached: ${shown}`;
 }
 
 function describeFailure({ auth, status, text, headers }: { auth: NextcloudAuthProps; status: number; text: string; headers: Record<string, string> }): string {
@@ -254,51 +255,61 @@ function describeFailure({ auth, status, text, headers }: { auth: NextcloudAuthP
 }
 
 function vendorMessage({ auth, text }: { auth: NextcloudAuthProps; text: string }): string | undefined {
-  const message = jsonMessage(text) ?? /<s:message>([^<]*)<\/s:message>/.exec(text)?.[1]?.trim();
-  if (isNil(message) || message.length === 0 || repeatsLogin({ auth, text: message })) {
-    return undefined;
-  }
-  return message.slice(0, 500);
+  const shown = (jsonMessage(text) ?? /<s:message>([^<]*)<\/s:message>/.exec(text)?.[1]?.trim())?.slice(0, 500);
+  return isNil(shown) || shown.length === 0 || repeatsLogin({ auth, text: shown }) ? undefined : shown;
 }
 
 /*
  * A server or proxy may send the request's own login back in its error, encoded
  * in its own way, wrapped or cut short. Both sides are brought to their bare
- * letters and digits, and a text holding any six in a row of the app password or
- * of the header is left out whole, before it is shortened. A password with fewer
- * than six cannot be told from ordinary words, so then no text is passed on.
+ * letters and digits, the text as it stands and after every step of decoding it.
+ * A text holding six in a row of the app password or of the header, or two parts
+ * of the password (its groups, whatever stands between them), is left out whole.
+ * A password with fewer than six cannot be told from ordinary words, so then no
+ * text is passed on.
  */
 function repeatsLogin({ auth, text }: { auth: NextcloudAuthProps; text: string }): boolean {
   const password = bare(auth.appPassword);
   if (password.length < SECRET_RUN) {
     return true;
   }
-  const said = bare(decoded(text));
-  return [password, bare(basicAuth(auth).slice('Basic '.length))].some((secret) =>
-    Array.from({ length: secret.length - SECRET_RUN + 1 }, (_, index) => secret.slice(index, index + SECRET_RUN)).some((run) => said.includes(run)),
+  const runs = [password, bare(basicAuth(auth).slice('Basic '.length))].flatMap((secret) =>
+    Array.from({ length: secret.length - SECRET_RUN + 1 }, (_, index) => secret.slice(index, index + SECRET_RUN)),
   );
+  const parts = [...new Set(auth.appPassword.toLowerCase().split(/[^a-z0-9]+/))].filter((part) => part.length >= 3);
+  return readings(text).some((reading) => {
+    const said = bare(reading);
+    return runs.some((run) => said.includes(run)) || parts.filter((part) => said.includes(part)).length > 1;
+  });
 }
 
 function bare(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-// Percent, entity and unicode escapes, also several deep; a named entity is never a letter or digit and goes.
-function decoded(text: string): string {
-  let current = text;
+// The text as it stands and after every single step of decoding, also where it is encoded several deep.
+function readings(text: string): string[] {
+  const found = [text];
   for (let round = 0; round < 5; round += 1) {
-    const next = current
-      .replace(/%([0-9a-f]{2})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)))
-      .replace(/\\u([0-9a-f]{4})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)))
-      .replace(/&#x([0-9a-f]{1,6});/gi, (_, code: string) => character(parseInt(code, 16)))
-      .replace(/&#(\d{1,7});/g, (_, code: string) => character(Number(code)))
-      .replace(/&amp;/gi, '&');
-    if (next === current) {
+    const before = found.length;
+    for (const [escape, base] of ESCAPES) {
+      const current = found[found.length - 1];
+      const next = current.replace(escape, (_, code: string) => character(parseInt(code, base)));
+      if (next !== current) {
+        found.push(next);
+      }
+    }
+    const current = found[found.length - 1];
+    const plain = current.replace(/&amp;/gi, '&');
+    if (plain !== current) {
+      found.push(plain);
+    }
+    if (found.length === before) {
       break;
     }
-    current = next;
   }
-  return current.replace(/&[a-z]+\d*;/gi, '');
+  // A named entity is never a letter or digit.
+  return [...found, ...found.map((reading) => reading.replace(/&[a-z]+\d*;/gi, ''))];
 }
 
 function character(point: number): string {
@@ -330,6 +341,17 @@ const REQUEST_TIMEOUT_MS = 120_000;
 const DEFAULT_BODY_BYTES = 20 * 1024 * 1024;
 const MAX_ERROR_BODY_BYTES = 64 * 1024;
 const SECRET_RUN = 6;
+const ESCAPES: [RegExp, number][] = [
+  [/%u([0-9a-f]{4})/gi, 16],
+  [/%([0-9a-f]{2})/gi, 16],
+  [/\\u([0-9a-f]{4})/gi, 16],
+  [/\\u\{([0-9a-f]{1,6})\}/gi, 16],
+  [/\\x([0-9a-f]{2})/gi, 16],
+  [/\\([0-3][0-7]{2})/g, 8],
+  [/=([0-9a-f]{2})/gi, 16],
+  [/&#x([0-9a-f]{1,6});?/gi, 16],
+  [/&#(\d{1,7});?/g, 10],
+];
 const UTF8 = new TextDecoder('utf-8');
 const STATUS_HINTS: Record<number, string> = {
   401: 'Nextcloud refused the login. Check the user name and the app password in your connection; the connection is not retried automatically',

@@ -138,6 +138,17 @@ describe('nextcloudClient', () => {
     await expectNoEcho(made, [`login('a', 'AbCdE-FgHiJ-kLm...')`, `Basic ${short}…`, `got ${short}`]);
   });
 
+  it('knows a password that looks like an encoding itself, plain and encoded', async () => {
+    for (const appPassword of ['abc%12defg', 'tR4%9eWq!', 'ab%41cd%42ef%43gh', 'Kq7&ab;Xw9z', 'xy\\u0041zzab', 'a1=2Db3=41c4', 'p&#65;q&amp;r7s8']) {
+      await expectNoEcho({ ...props, appPassword }, [`password ${appPassword} is wrong`, `password ${encodeURIComponent(appPassword)} is wrong`, `password ${appPassword.replace(/&/g, '&amp;')} is wrong`]);
+    }
+  });
+
+  it('knows an app password whatever stands between its groups', async () => {
+    const appPassword = 'AbCdE-FgHiJ-kLmNo-PqRsT-uVwXy';
+    await expectNoEcho({ ...props, appPassword }, ['\\x2d', '=2D', '\\055', '%u002D', '&#45', '\\u{2d}', '{dash}'].map((dash) => `password ${appPassword.replace(/-/g, dash)} is wrong`));
+  });
+
   it('still passes on what the server says about anything else', async () => {
     mockFetch(() => reply({ status: 500, body: JSON.stringify({ message: 'Basic authentication is off for anna, 100% sure &amp; final' }) }));
     await expect(nextcloudClient.ocs({ auth: props, method: 'GET', path: '/x' })).rejects.toThrow('Basic authentication is off for anna, 100% sure &amp; final');
