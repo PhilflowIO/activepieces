@@ -32,6 +32,9 @@ function serverUrl(auth: NextcloudAuthProps): string {
   if (isNil(parsed)) {
     throw new NextcloudApiError({ status: 0, message: 'The Nextcloud address must be a full https link, for example https://cloud.example.com' });
   }
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    throw new NextcloudApiError({ status: 0, message: 'The Nextcloud address must not contain a user name or password. Enter only the address, for example https://cloud.example.com' });
+  }
   return trimmed;
 }
 
@@ -92,7 +95,7 @@ async function send({ auth, method, url, query, headers, body, responseType, tim
       const text = await readCapped({ response, maxBytes: MAX_ERROR_BODY_BYTES })
         .then((captured) => UTF8.decode(captured.data))
         .catch(() => '');
-      throw new NextcloudApiError({ status: response.status, message: describeFailure({ status: response.status, text, headers: responseHeaders }) });
+      throw new NextcloudApiError({ status: response.status, message: describeFailure({ auth, status: response.status, text, headers: responseHeaders }) });
     }
     return { status: response.status, headers: responseHeaders, body: await readBody({ response, responseType, maxBytes }) };
   } catch (error) {
@@ -102,7 +105,7 @@ async function send({ auth, method, url, query, headers, body, responseType, tim
     if (error instanceof Error && error.name === 'AbortError') {
       throw new NextcloudApiError({ status: 0, message: `Nextcloud did not answer within ${limit / 1000} seconds.` });
     }
-    throw new NextcloudApiError({ status: 0, message: `Nextcloud could not be reached: ${error instanceof Error ? error.message : String(error)}` });
+    throw new NextcloudApiError({ status: 0, message: describeUnreachable({ auth, reason: error instanceof Error ? error.message : String(error) }) });
   } finally {
     clearTimeout(timer);
   }
@@ -235,24 +238,56 @@ function isOcsEnvelope(value: unknown): value is { ocs: { data: unknown } } {
   return typeof value === 'object' && value !== null && 'ocs' in value && typeof value.ocs === 'object' && value.ocs !== null && 'data' in value.ocs;
 }
 
-function describeFailure({ status, text, headers }: { status: number; text: string; headers: Record<string, string> }): string {
+function describeUnreachable({ auth, reason }: { auth: NextcloudAuthProps; reason: string }): string {
+  return repeatsLogin({ auth, text: reason }) ? 'Nextcloud could not be reached.' : `Nextcloud could not be reached: ${reason}`;
+}
+
+function describeFailure({ auth, status, text, headers }: { auth: NextcloudAuthProps; status: number; text: string; headers: Record<string, string> }): string {
   if (status === 503 && headers['x-nextcloud-maintenance-mode'] === '1') {
     return 'Nextcloud is in maintenance mode right now. Try again later.';
   }
-  const detail = vendorMessage(text)?.replace(/\.+$/, '');
+  const detail = vendorMessage({ auth, text })?.replace(/\.+$/, '');
   const hint = STATUS_HINTS[status];
   return [`Nextcloud returned an error (${status})`, detail, hint]
     .filter((part): part is string => !isNil(part) && part.length > 0)
     .join('. ');
 }
 
-function vendorMessage(text: string): string | undefined {
-  const fromJson = jsonMessage(text);
-  if (!isNil(fromJson)) {
-    return fromJson.slice(0, 500);
+function vendorMessage({ auth, text }: { auth: NextcloudAuthProps; text: string }): string | undefined {
+  const message = jsonMessage(text) ?? /<s:message>([^<]*)<\/s:message>/.exec(text)?.[1]?.trim();
+  if (isNil(message) || message.length === 0 || repeatsLogin({ auth, text: message })) {
+    return undefined;
   }
-  const fromXml = /<s:message>([^<]*)<\/s:message>/.exec(text)?.[1]?.trim();
-  return fromXml && fromXml.length > 0 ? fromXml.slice(0, 500) : undefined;
+  return message.slice(0, 500);
+}
+
+/*
+ * A server or proxy may send the request's own login back in its error. Such a
+ * text is left out whole: looked at before it is shortened, in any case, and also
+ * when only the start of the header is there.
+ */
+function repeatsLogin({ auth, text }: { auth: NextcloudAuthProps; text: string }): boolean {
+  const password = auth.appPassword.trim();
+  const header = basicAuth(auth);
+  const userPart = Math.floor(Buffer.byteLength(`${auth.username.trim()}:`) / 3) * 4;
+  const token = header.slice('Basic '.length).replace(/=+$/, '');
+  const start = userPart > 0 ? header.slice(0, 'Basic '.length + userPart) : '';
+  const secrets = [password, encodeURIComponent(password), token, encodeURIComponent(token), start];
+  const said = [text, withoutEntities(text)].map((part) => part.toLowerCase());
+  return secrets.some((secret) => secret.length > 0 && said.some((part) => part.includes(secret.toLowerCase())));
+}
+
+function withoutEntities(text: string): string {
+  return text
+    .replace(/&#(x[0-9a-f]+|\d+);/gi, (whole, code: string) => {
+      const point = Number(code.toLowerCase().startsWith('x') ? `0${code}` : code);
+      return point <= 0x10ffff ? String.fromCodePoint(point) : whole;
+    })
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&amp;/gi, '&');
 }
 
 function jsonMessage(text: string): string | undefined {

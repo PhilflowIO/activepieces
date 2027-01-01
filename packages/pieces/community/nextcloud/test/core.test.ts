@@ -41,6 +41,10 @@ describe('the piece', () => {
   });
 });
 
+function ocsBodyWithMessage(message: string): string {
+  return JSON.stringify({ ocs: { meta: { status: 'failure', statuscode: 500, message }, data: [] } });
+}
+
 describe('nextcloudClient', () => {
   it('keeps only the server address and refuses anything but https', () => {
     expect(nextcloudClient.serverUrl(props)).toBe(SERVER);
@@ -91,6 +95,31 @@ describe('nextcloudClient', () => {
     const requests = mockFetch(() => reply({ status: 302, headers: { Location: 'https://elsewhere.test/' } }));
     await expect(nextcloudClient.ocs({ auth: props, method: 'GET', path: '/cloud/user' })).rejects.toThrow('(302)');
     expect(requests).toHaveLength(1);
+  });
+
+  it('never repeats the login a server or a proxy sends back in its error', async () => {
+    const auth = { ...props, appPassword: 'Ab1&x-"Zz9<k' };
+    const token = Buffer.from('anna:Ab1&x-"Zz9<k').toString('base64');
+    const echoes = [
+      `Bad header Authorization: Basic ${token}`,
+      `bad header authorization: basic ${token.toLowerCase()}`,
+      `token ${token.replace(/=+$/, '')} refused`,
+      `token ${encodeURIComponent(token)} refused`,
+      `${'x'.repeat(480)} Basic ${token}`,
+      `Basic ${token.slice(0, 12)}…`,
+      'password Ab1&x-"Zz9<k is wrong',
+      'password Ab1&amp;x-&quot;Zz9&lt;k is wrong',
+      `password ${encodeURIComponent('Ab1&x-"Zz9<k')} is wrong`,
+    ];
+    for (const echo of echoes) {
+      for (const body of [ocsBodyWithMessage(echo), JSON.stringify({ message: echo }), `<d:error><s:message>${echo.replace(/<k/, '&lt;k')}</s:message></d:error>`]) {
+        mockFetch(() => reply({ status: 500, body }));
+        const error = await nextcloudClient.ocs({ auth, method: 'GET', path: '/x' }).catch((caught: unknown) => caught);
+        expect(error).toMatchObject({ status: 500, message: 'Nextcloud returned an error (500)' });
+      }
+    }
+    mockFetch(() => reply({ status: 500, body: JSON.stringify({ message: 'Basic authentication is off for anna' }) }));
+    await expect(nextcloudClient.ocs({ auth, method: 'GET', path: '/x' })).rejects.toThrow('Basic authentication is off for anna');
   });
 
   it('stops reading an endless error body and still reports the status', async () => {
