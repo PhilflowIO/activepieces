@@ -45,6 +45,16 @@ function ocsBodyWithMessage(message: string): string {
   return JSON.stringify({ ocs: { meta: { status: 'failure', statuscode: 500, message }, data: [] } });
 }
 
+async function expectNoEcho(auth: typeof props, echoes: string[]): Promise<void> {
+  for (const echo of echoes) {
+    for (const body of [ocsBodyWithMessage(echo), JSON.stringify({ message: echo }), `<d:error><s:message>${echo.replace(/</g, '&lt;')}</s:message></d:error>`]) {
+      mockFetch(() => reply({ status: 500, body }));
+      const error = await nextcloudClient.ocs({ auth, method: 'GET', path: '/x' }).catch((caught: unknown) => caught);
+      expect(error, echo).toMatchObject({ status: 500, message: 'Nextcloud returned an error (500)' });
+    }
+  }
+}
+
 describe('nextcloudClient', () => {
   it('keeps only the server address and refuses anything but https', () => {
     expect(nextcloudClient.serverUrl(props)).toBe(SERVER);
@@ -97,29 +107,44 @@ describe('nextcloudClient', () => {
     expect(requests).toHaveLength(1);
   });
 
-  it('never repeats the login a server or a proxy sends back in its error', async () => {
-    const auth = { ...props, appPassword: 'Ab1&x-"Zz9<k' };
-    const token = Buffer.from('anna:Ab1&x-"Zz9<k').toString('base64');
-    const echoes = [
+  it('never repeats the login a server or a proxy sends back in its error, however it is written', async () => {
+    const password = 'Ab1&x-"Zz9<k !(w)ö/4567890';
+    const auth = { ...props, appPassword: password };
+    const token = Buffer.from(`anna:${password}`).toString('base64');
+    const php = encodeURIComponent(password).replace(/[!'()*]/g, (sign) => `%${sign.charCodeAt(0).toString(16).toUpperCase()}`);
+    const html = password.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;').replace(/ö/g, '&ouml;');
+    await expectNoEcho(auth, [
       `Bad header Authorization: Basic ${token}`,
       `bad header authorization: basic ${token.toLowerCase()}`,
       `token ${token.replace(/=+$/, '')} refused`,
       `token ${encodeURIComponent(token)} refused`,
+      `token ${token.slice(0, 20)}\n ${token.slice(20)}`,
       `${'x'.repeat(480)} Basic ${token}`,
-      `Basic ${token.slice(0, 12)}…`,
-      'password Ab1&x-"Zz9<k is wrong',
-      'password Ab1&amp;x-&quot;Zz9&lt;k is wrong',
-      `password ${encodeURIComponent('Ab1&x-"Zz9<k')} is wrong`,
-    ];
-    for (const echo of echoes) {
-      for (const body of [ocsBodyWithMessage(echo), JSON.stringify({ message: echo }), `<d:error><s:message>${echo.replace(/<k/, '&lt;k')}</s:message></d:error>`]) {
-        mockFetch(() => reply({ status: 500, body }));
-        const error = await nextcloudClient.ocs({ auth, method: 'GET', path: '/x' }).catch((caught: unknown) => caught);
-        expect(error).toMatchObject({ status: 500, message: 'Nextcloud returned an error (500)' });
-      }
-    }
-    mockFetch(() => reply({ status: 500, body: JSON.stringify({ message: 'Basic authentication is off for anna' }) }));
-    await expect(nextcloudClient.ocs({ auth, method: 'GET', path: '/x' })).rejects.toThrow('Basic authentication is off for anna');
+      `Basic  ${token.slice(0, 16)}…`,
+      `tok ${token.slice(0, 16)}`,
+      `password ${password} is wrong`,
+      `password ${encodeURIComponent(password)} is wrong`,
+      `password ${php} is wrong`,
+      `password ${php.replace(/%20/g, '+')} is wrong`,
+      `password ${encodeURIComponent(php)} is wrong`,
+      `password ${html} is wrong`,
+      `password ${html.replace(/&/g, '&amp;')} is wrong`,
+      `password ${Array.from(password, (sign) => `&#${sign.codePointAt(0)};`).join('')} is wrong`,
+      `password ${Array.from(password, (sign) => `\\u${sign.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')} is wrong`,
+      `password ${password.replace(/\//g, '\\/')} is wrong`,
+    ]);
+    const made = { ...props, username: 'a', appPassword: 'AbCdE-FgHiJ-kLmNo-PqRsT-uVwXy' };
+    const short = Buffer.from(`a:${made.appPassword}`).toString('base64').slice(0, 14);
+    await expectNoEcho(made, [`login('a', 'AbCdE-FgHiJ-kLm...')`, `Basic ${short}…`, `got ${short}`]);
+  });
+
+  it('still passes on what the server says about anything else', async () => {
+    mockFetch(() => reply({ status: 500, body: JSON.stringify({ message: 'Basic authentication is off for anna, 100% sure &amp; final' }) }));
+    await expect(nextcloudClient.ocs({ auth: props, method: 'GET', path: '/x' })).rejects.toThrow('Basic authentication is off for anna, 100% sure &amp; final');
+  });
+
+  it('passes nothing on beside a password too short to be recognised', async () => {
+    await expectNoEcho({ ...props, appPassword: '§!ä7-x' }, ['password %A7!&auml;7-x is wrong', 'anything']);
   });
 
   it('stops reading an endless error body and still reports the status', async () => {

@@ -262,32 +262,47 @@ function vendorMessage({ auth, text }: { auth: NextcloudAuthProps; text: string 
 }
 
 /*
- * A server or proxy may send the request's own login back in its error. Such a
- * text is left out whole: looked at before it is shortened, in any case, and also
- * when only the start of the header is there.
+ * A server or proxy may send the request's own login back in its error, encoded
+ * in its own way, wrapped or cut short. Both sides are brought to their bare
+ * letters and digits, and a text holding any six in a row of the app password or
+ * of the header is left out whole, before it is shortened. A password with fewer
+ * than six cannot be told from ordinary words, so then no text is passed on.
  */
 function repeatsLogin({ auth, text }: { auth: NextcloudAuthProps; text: string }): boolean {
-  const password = auth.appPassword.trim();
-  const header = basicAuth(auth);
-  const userPart = Math.floor(Buffer.byteLength(`${auth.username.trim()}:`) / 3) * 4;
-  const token = header.slice('Basic '.length).replace(/=+$/, '');
-  const start = userPart > 0 ? header.slice(0, 'Basic '.length + userPart) : '';
-  const secrets = [password, encodeURIComponent(password), token, encodeURIComponent(token), start];
-  const said = [text, withoutEntities(text)].map((part) => part.toLowerCase());
-  return secrets.some((secret) => secret.length > 0 && said.some((part) => part.includes(secret.toLowerCase())));
+  const password = bare(auth.appPassword);
+  if (password.length < SECRET_RUN) {
+    return true;
+  }
+  const said = bare(decoded(text));
+  return [password, bare(basicAuth(auth).slice('Basic '.length))].some((secret) =>
+    Array.from({ length: secret.length - SECRET_RUN + 1 }, (_, index) => secret.slice(index, index + SECRET_RUN)).some((run) => said.includes(run)),
+  );
 }
 
-function withoutEntities(text: string): string {
-  return text
-    .replace(/&#(x[0-9a-f]+|\d+);/gi, (whole, code: string) => {
-      const point = Number(code.toLowerCase().startsWith('x') ? `0${code}` : code);
-      return point <= 0x10ffff ? String.fromCodePoint(point) : whole;
-    })
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&apos;/gi, "'")
-    .replace(/&amp;/gi, '&');
+function bare(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+// Percent, entity and unicode escapes, also several deep; a named entity is never a letter or digit and goes.
+function decoded(text: string): string {
+  let current = text;
+  for (let round = 0; round < 5; round += 1) {
+    const next = current
+      .replace(/%([0-9a-f]{2})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)))
+      .replace(/\\u([0-9a-f]{4})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)))
+      .replace(/&#x([0-9a-f]{1,6});/gi, (_, code: string) => character(parseInt(code, 16)))
+      .replace(/&#(\d{1,7});/g, (_, code: string) => character(Number(code)))
+      .replace(/&amp;/gi, '&');
+    if (next === current) {
+      break;
+    }
+    current = next;
+  }
+  return current.replace(/&[a-z]+\d*;/gi, '');
+}
+
+function character(point: number): string {
+  return point <= 0x10ffff ? String.fromCodePoint(point) : '';
 }
 
 function jsonMessage(text: string): string | undefined {
@@ -314,6 +329,7 @@ function jsonMessage(text: string): string | undefined {
 const REQUEST_TIMEOUT_MS = 120_000;
 const DEFAULT_BODY_BYTES = 20 * 1024 * 1024;
 const MAX_ERROR_BODY_BYTES = 64 * 1024;
+const SECRET_RUN = 6;
 const UTF8 = new TextDecoder('utf-8');
 const STATUS_HINTS: Record<number, string> = {
   401: 'Nextcloud refused the login. Check the user name and the app password in your connection; the connection is not retried automatically',

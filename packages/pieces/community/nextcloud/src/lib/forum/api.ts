@@ -43,10 +43,10 @@ async function getThread({ auth, thread }: { auth: NextcloudAuthProps; thread: n
 }
 
 async function newestPosts({ auth, thread, limit }: { auth: NextcloudAuthProps; thread: ForumThread; limit: number }): Promise<NewestPosts> {
-  const { posts, whole, repeated } = await collectPosts({ auth, thread });
+  const { posts, whole, stuck } = await collectPosts({ auth, thread });
   // The app counts the replies of a thread, without the opening post, which may be deleted.
   const total = Math.max(posts.length, thread.postCount + posts.filter((post) => post.isFirstPost).length);
-  const incomplete = missingPosts({ thread, posts, total, cut: whole || repeated });
+  const incomplete = missingPosts({ thread, posts, total, whole, stuck });
   const opening = limit > 1 ? posts.filter((post) => post.isFirstPost) : [];
   const newest = posts.filter((post) => !opening.includes(post)).slice(-Math.max(1, limit - opening.length));
   const shown = posts.length <= limit ? posts : [...opening, ...newest];
@@ -106,38 +106,42 @@ function categoryId(value: unknown): number {
  * page, and only reading all of them finds it. A thread too long for that is
  * read from its start, its end and the page of the post the app calls its last.
  */
-async function collectPosts({ auth, thread }: { auth: NextcloudAuthProps; thread: ForumThread }): Promise<{ posts: ForumPost[]; whole: boolean; repeated: boolean }> {
+async function collectPosts({ auth, thread }: { auth: NextcloudAuthProps; thread: ForumThread }): Promise<{ posts: ForumPost[]; whole: boolean; stuck: boolean }> {
   const first = await readPage({ auth, thread: thread.id, page: 1 });
   const whole = first.totalPages <= MAX_PAGES;
   const following = whole ? first.totalPages - 1 : MAX_PAGES - 2;
   const byId = new Map(first.posts.map((post) => [post.id, post]));
-  let repeated = false;
+  let stuck = false;
   for (let index = 0; index < following; index += 1) {
-    const { posts } = await readPage({ auth, thread: thread.id, page: first.totalPages - following + 1 + index });
-    repeated = repeated || (posts.length > 0 && posts.every((post) => byId.has(post.id)));
+    const { posts, entries } = await readPage({ auth, thread: thread.id, page: first.totalPages - following + 1 + index });
+    stuck = stuck || entries === 0 || (posts.length > 0 && posts.every((post) => byId.has(post.id)));
     posts.forEach((post) => byId.set(post.id, post));
   }
   if (thread.lastPostId !== null && !byId.has(thread.lastPostId)) {
     const { posts } = await readPage({ auth, thread: thread.id, page: 0, showing: thread.lastPostId });
     posts.forEach((post) => byId.set(post.id, post));
   }
-  return { posts: [...byId.values()].sort((left, right) => left.createdAt - right.createdAt || left.id - right.id), whole, repeated };
+  return { posts: [...byId.values()].sort((left, right) => left.createdAt - right.createdAt || left.id - right.id), whole, stuck };
 }
 
 /*
- * What the server kept back, in words, or nothing. `cut` says that the posts read
- * should have been all of them, or that the server gave the same page again.
+ * What the server kept back, in words, or nothing. `whole`: every page it named was
+ * asked for. `stuck`: one of them came empty or held nothing but posts already read.
  */
-function missingPosts({ thread, posts, total, cut }: { thread: ForumThread; posts: ForumPost[]; total: number; cut: boolean }): string | undefined {
+function missingPosts({ thread, posts, total, whole, stuck }: { thread: ForumThread; posts: ForumPost[]; total: number; whole: boolean; stuck: boolean }): string | undefined {
   const newestMissing = thread.lastPostId !== null && !posts.some((post) => post.id === thread.lastPostId);
-  if (posts.length < total && (cut || newestMissing)) {
+  if (posts.length < total && (whole || stuck || newestMissing)) {
     const newest = newestMissing ? ' The newest post is not among them.' : thread.lastPostId === null ? ' Newer posts may be missing.' : '';
     return `Nextcloud counts ${total} posts in this thread, but only ${posts.length} could be read.${newest}`;
   }
-  return newestMissing ? 'The newest post of this thread could not be read.' : undefined;
+  if (newestMissing) {
+    return 'The newest post of this thread could not be read.';
+  }
+  // Neither a count nor a last post to hold the answer against.
+  return stuck && thread.lastPostId === null && thread.postCount === 0 ? 'Not every page of this thread could be read. Newer posts may be missing.' : undefined;
 }
 
-async function readPage({ auth, thread, page, showing }: { auth: NextcloudAuthProps; thread: number; page: number; showing?: number }): Promise<{ posts: ForumPost[]; totalPages: number }> {
+async function readPage({ auth, thread, page, showing }: { auth: NextcloudAuthProps; thread: number; page: number; showing?: number }): Promise<{ posts: ForumPost[]; entries: number; totalPages: number }> {
   const data = await call({
     auth,
     method: 'GET',
@@ -145,7 +149,7 @@ async function readPage({ auth, thread, page, showing }: { auth: NextcloudAuthPr
     query: { page, perPage: PAGE_SIZE, ...(showing === undefined ? {} : { postId: showing }) },
   });
   if (!values.isRecord(data)) {
-    return { posts: [], totalPages: 1 };
+    return { posts: [], entries: 0, totalPages: 1 };
   }
   const opening = page === 1 ? [data['firstPost']] : [];
   const replies = Array.isArray(data['replies']) ? data['replies'] : [];
@@ -153,6 +157,7 @@ async function readPage({ auth, thread, page, showing }: { auth: NextcloudAuthPr
   const pagination = values.isRecord(data['pagination']) ? data['pagination'] : {};
   return {
     posts: [...opening, ...replies, ...nested].filter(values.isRecord).filter((entry) => isNilValue(entry['deletedAt'])).map((entry) => toPost(entry)),
+    entries: opening.length + replies.length + nested.length,
     totalPages: wholeNumber(pagination['totalPages']) || 1,
   };
 }

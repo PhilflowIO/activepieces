@@ -323,6 +323,27 @@ describe('read_forum_thread', () => {
     expect(await readThread()).toMatchObject({ incomplete: 'The newest post of this thread could not be read.' });
   });
 
+  it('says so when the pages repeat and there is neither a count nor a last post', async () => {
+    mockStuckThread({ postCount: 0, lastPostId: null, totalPages: 3 });
+    expect(await readThread()).toMatchObject({ incomplete: 'Not every page of this thread could be read. Newer posts may be missing.' });
+  });
+
+  it('says so when the later pages of a long thread come empty', async () => {
+    mockFetch((request) => {
+      if (request.url.pathname === `${BASE}/threads/7`) {
+        return reply({ body: ocsBody(thread(7, { postCount: 1500, lastPostId: 3 })) });
+      }
+      const page = Number(request.url.searchParams.get('page'));
+      return reply({ body: ocsBody({ firstPost: post(1, { isFirstPost: true }), replies: page === 1 ? [post(2), post(3)] : [], nestedReplies: [], pagination: { page, totalPages: 15 } }) });
+    });
+    expect(await readThread()).toMatchObject({ total: 1501, incomplete: 'Nextcloud counts 1501 posts in this thread, but only 3 could be read.' });
+  });
+
+  it('calls a long healthy thread complete in its words also where a whole page was deleted', async () => {
+    mockThread({ topLevel: range(2, 1501), deleted: range(1002, 1101) });
+    expect(Object.keys(await readThread())).toEqual(['thread', 'order', 'total', 'olderPostsOmitted', 'posts']);
+  });
+
   it('never calls an answer without posts a whole thread', async () => {
     mockFetch((request) => reply({ body: ocsBody(request.url.pathname === `${BASE}/threads/7` ? thread(7, { postCount: 4, lastPostId: 5 }) : []) }));
     expect(await readThread()).toMatchObject({ posts: [], total: 4, incomplete: expect.stringContaining('only 0 could be read') });
