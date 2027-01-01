@@ -45,6 +45,11 @@ function ocsBodyWithMessage(message: string): string {
   return JSON.stringify({ ocs: { meta: { status: 'failure', statuscode: 500, message }, data: [] } });
 }
 
+function html(text: string): string {
+  const named: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' };
+  return text.replace(/[&<>"']/g, (sign) => named[sign]);
+}
+
 async function expectNoEcho(auth: typeof props, echoes: string[]): Promise<void> {
   for (const echo of echoes) {
     for (const body of [ocsBodyWithMessage(echo), JSON.stringify({ message: echo }), `<d:error><s:message>${echo.replace(/</g, '&lt;')}</s:message></d:error>`]) {
@@ -139,8 +144,8 @@ describe('nextcloudClient', () => {
   });
 
   it('knows a password that looks like an encoding itself, plain and encoded', async () => {
-    for (const appPassword of ['abc%12defg', 'tR4%9eWq!', 'ab%41cd%42ef%43gh', 'Kq7&ab;Xw9z', 'xy\\u0041zzab', 'a1=2Db3=41c4', 'p&#65;q&amp;r7s8']) {
-      await expectNoEcho({ ...props, appPassword }, [`password ${appPassword} is wrong`, `password ${encodeURIComponent(appPassword)} is wrong`, `password ${appPassword.replace(/&/g, '&amp;')} is wrong`]);
+    for (const appPassword of ['abc%12defg', 'tR4%9eWq!', 'ab%41cd%42ef%43gh', 'Kq7&ab;Xw9z', 'xy\\u0041zzab', 'a1=2Db3=41c4', 'p&#65;q&amp;r7s8', "R+Jon>~&*d=e4*}sC*'d", ";Dc'S^s%eF%", "CyEmA'|=EA;Tm>|"]) {
+      await expectNoEcho({ ...props, appPassword }, [`password ${appPassword} is wrong`, `password ${encodeURIComponent(appPassword)} is wrong`, `password ${html(appPassword)} is wrong`, `password ${html(html(appPassword))} is wrong`, `password ${html(encodeURIComponent(appPassword))} is wrong`]);
     }
   });
 

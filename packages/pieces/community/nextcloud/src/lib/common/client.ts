@@ -261,25 +261,55 @@ function vendorMessage({ auth, text }: { auth: NextcloudAuthProps; text: string 
 
 /*
  * A server or proxy may send the request's own login back in its error, encoded
- * in its own way, wrapped or cut short. Both sides are brought to their bare
- * letters and digits, the text as it stands and after every step of decoding it.
- * A text holding six in a row of the app password or of the header, or two parts
- * of the password (its groups, whatever stands between them), is left out whole.
- * A password with fewer than six cannot be told from ordinary words, so then no
- * text is passed on.
+ * in its own way, wrapped or cut short. A text holding six letters or digits in a
+ * row of the app password or of the header is left out whole. It is read as it
+ * stands and after every step of decoding it. Where the password has other signs,
+ * anything may stand in the text, so it does not matter how those are encoded.
+ * A password with fewer than six letters and digits cannot be told from ordinary
+ * words, so then no text is passed on.
  */
 function repeatsLogin({ auth, text }: { auth: NextcloudAuthProps; text: string }): boolean {
-  const password = bare(auth.appPassword);
+  const password = signsOf(auth.appPassword.trim());
   if (password.length < SECRET_RUN) {
     return true;
   }
-  const runs = [password, bare(basicAuth(auth).slice('Basic '.length))].flatMap((secret) =>
-    Array.from({ length: secret.length - SECRET_RUN + 1 }, (_, index) => secret.slice(index, index + SECRET_RUN)),
+  const secrets = [password, signsOf(basicAuth(auth).slice('Basic '.length))];
+  return readings(text).some((reading) =>
+    secrets.some((secret) => holdsRun({ text: reading.toLowerCase(), secret }) || holdsRun({ text: bare(reading), secret: signsOf(secret.map(({ sign }) => sign).join('')) })),
   );
-  const parts = [...new Set(auth.appPassword.toLowerCase().split(/[^a-z0-9]+/))].filter((part) => part.length >= 3);
-  return readings(text).some((reading) => {
-    const said = bare(reading);
-    return runs.some((run) => said.includes(run)) || parts.filter((part) => said.includes(part)).length > 1;
+}
+
+// The letters and digits of a secret, each with the room the signs before it may take in a text.
+function signsOf(secret: string): SecretSign[] {
+  const signs: SecretSign[] = [];
+  let others = 0;
+  for (const sign of secret.toLowerCase()) {
+    if (/[a-z0-9]/.test(sign)) {
+      signs.push({ sign, room: others * ESCAPED_SIGN_LENGTH });
+      others = 0;
+    } else {
+      others += 1;
+    }
+  }
+  return signs;
+}
+
+function holdsRun({ text, secret }: { text: string; secret: SecretSign[] }): boolean {
+  return secret.slice(SECRET_RUN - 1).some((_, start) => {
+    const [first, ...rest] = secret.slice(start, start + SECRET_RUN);
+    let ends = Array.from({ length: text.length }, (_sign, at) => at).filter((at) => text[at] === first.sign);
+    for (const { sign, room } of rest) {
+      const next = new Set<number>();
+      for (const end of ends) {
+        for (let at = end + 1; at <= end + 1 + room && at < text.length; at += 1) {
+          if (text[at] === sign) {
+            next.add(at);
+          }
+        }
+      }
+      ends = [...next];
+    }
+    return ends.length > 0;
   });
 }
 
@@ -308,8 +338,7 @@ function readings(text: string): string[] {
       break;
     }
   }
-  // A named entity is never a letter or digit.
-  return [...found, ...found.map((reading) => reading.replace(/&[a-z]+\d*;/gi, ''))];
+  return found;
 }
 
 function character(point: number): string {
@@ -341,6 +370,7 @@ const REQUEST_TIMEOUT_MS = 120_000;
 const DEFAULT_BODY_BYTES = 20 * 1024 * 1024;
 const MAX_ERROR_BODY_BYTES = 64 * 1024;
 const SECRET_RUN = 6;
+const ESCAPED_SIGN_LENGTH = 16;
 const ESCAPES: [RegExp, number][] = [
   [/%u([0-9a-f]{4})/gi, 16],
   [/%([0-9a-f]{2})/gi, 16],
@@ -370,6 +400,8 @@ export type NextcloudAuthProps = {
   username: string;
   appPassword: string;
 };
+
+type SecretSign = { sign: string; room: number };
 
 type ResponseKind = 'json' | 'text' | 'buffer';
 
