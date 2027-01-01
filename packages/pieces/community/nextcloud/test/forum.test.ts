@@ -95,6 +95,21 @@ function mockThread({ topLevel, nested = [], deleted = [], opening = true }: { t
   });
 }
 
+// A server that gives its first page whatever page is asked for.
+function mockStuckThread({ postCount, lastPostId, totalPages, replies = [2, 3] }: { postCount: number; lastPostId: number | null; totalPages: unknown; replies?: number[] }) {
+  let asked = 0;
+  return mockFetch((request) => {
+    if (request.url.pathname === `${BASE}/threads/7`) {
+      return reply({ body: ocsBody(thread(7, { postCount, lastPostId })) });
+    }
+    asked += 1;
+    if (asked > 50) {
+      throw new Error('asked for pages without end');
+    }
+    return reply({ body: ocsBody({ firstPost: post(1, { isFirstPost: true }), replies: replies.map((id) => post(id)), nestedReplies: [], pagination: { page: 1, totalPages } }) });
+  });
+}
+
 async function readThread(props: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   return (await run(readForumThreadAction, { thread: 7, ...props })) as Record<string, unknown>;
 }
@@ -269,6 +284,57 @@ describe('read_forum_thread', () => {
       return reply({ body: ocsBody({ firstPost: post(1, { isFirstPost: true }), replies: page === 1 ? [post(2), post(3)] : [post(3), post(4)], nestedReplies: [], pagination: { page, totalPages: 2 } }) });
     });
     expect(idsOf(await readThread())).toEqual([1, 2, 3, 4]);
+  });
+
+  it.each([1e17, 1e300, Number.MAX_SAFE_INTEGER, 2.5, 0, -3, '7', null])('asks a bounded number of pages when the server claims %s of them', async (totalPages) => {
+    const recorded = mockStuckThread({ postCount: 2, lastPostId: 3, totalPages });
+    const result = await readThread();
+    expect(idsOf(result)).toEqual([1, 2, 3]);
+    expect(Object.keys(result)).toEqual(['thread', 'order', 'posts']);
+    expect(recorded.filter((request) => request.url.pathname.endsWith('/posts')).length).toBeLessThanOrEqual(10);
+  }, 5000);
+
+  it('says so when the server ignores the page and the newest post never comes', async () => {
+    mockStuckThread({ postCount: 500, lastPostId: 501, totalPages: 5, replies: range(2, 101) });
+    const result = await readThread();
+    expect(idsOf(result)).toEqual([1, ...range(53, 101)]);
+    expect(result).toMatchObject({
+      total: 501,
+      olderPostsOmitted: 51,
+      incomplete: 'Nextcloud counts 501 posts in this thread, but only 101 could be read. The newest post is not among them.',
+    });
+  });
+
+  it('says so when the one page a server names is not the whole thread', async () => {
+    mockStuckThread({ postCount: 5, lastPostId: null, totalPages: 1 });
+    const result = await readThread();
+    expect(idsOf(result)).toEqual([1, 2, 3]);
+    expect(result).toMatchObject({ total: 6, incomplete: 'Nextcloud counts 6 posts in this thread, but only 3 could be read. Newer posts may be missing.' });
+    expect(result).not.toHaveProperty('olderPostsOmitted');
+  });
+
+  it('says so when a long thread comes back as the same page over and over', async () => {
+    mockStuckThread({ postCount: 3000, lastPostId: null, totalPages: 30, replies: range(2, 101) });
+    expect(await readThread()).toMatchObject({ total: 3001, olderPostsOmitted: 51, incomplete: expect.stringContaining('only 101 could be read') });
+  });
+
+  it('says so when the newest post is missing although the number of posts fits', async () => {
+    mockStuckThread({ postCount: 2, lastPostId: 9, totalPages: 1 });
+    expect(await readThread()).toMatchObject({ incomplete: 'The newest post of this thread could not be read.' });
+  });
+
+  it('never calls an answer without posts a whole thread', async () => {
+    mockFetch((request) => reply({ body: ocsBody(request.url.pathname === `${BASE}/threads/7` ? thread(7, { postCount: 4, lastPostId: 5 }) : []) }));
+    expect(await readThread()).toMatchObject({ posts: [], total: 4, incomplete: expect.stringContaining('only 0 could be read') });
+  });
+
+  it('takes no nonsense number of posts at its word', async () => {
+    for (const postCount of [1e17, -4, 2.5]) {
+      mockStuckThread({ postCount, lastPostId: 3, totalPages: 1 });
+      const result = await readThread();
+      expect(Object.keys(result)).toEqual(['thread', 'order', 'posts']);
+      expect(result['thread']).toMatchObject({ replies: 0 });
+    }
   });
 
   it('keeps the original error when the app exists but the thread is not visible', async () => {

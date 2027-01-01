@@ -13,7 +13,7 @@ export const readForumThreadAction = createAction({
   audience: 'both',
   aiMetadata: {
     description:
-      'Read-only. Returns one Forum thread with its title, category and link, and its posts in the order they were written, the opening post first: post ID, author, time, the post it answers and the content as plain text without formatting codes. Deleted posts are left out. A thread with more posts than Limit gives its opening post and its newest posts; olderPostsOmitted then says how many posts between them are missing and total how many the thread has. Without these two fields the thread is complete. A Limit of 1 gives the newest post alone. In a thread with more than 1000 direct replies, recent answers to older replies can be missing, never the newest post. Does not count as a view, does not mark the thread as read and changes nothing in Nextcloud.',
+      'Read-only. Returns one Forum thread with its title, category and link, and its posts in the order they were written, the opening post first: post ID, author, time, the post it answers and the content as plain text without formatting codes. Deleted posts are left out. A thread with more posts than Limit gives its opening post and its newest posts; olderPostsOmitted then says how many posts between them are missing and total how many the thread has. Without these fields the thread is complete. The field incomplete appears only when Nextcloud did not hand out every post and says how many could be read; the newest posts can then be missing, so never call the thread complete or its last shown post the newest. A Limit of 1 gives the newest post alone. In a thread with more than 1000 direct replies, recent answers to older replies can be missing, never the newest post. Does not count as a view, does not mark the thread as read and changes nothing in Nextcloud.',
     idempotent: true,
   },
   props: {
@@ -29,7 +29,7 @@ export const readForumThreadAction = createAction({
     const connection = nextcloudConnection.toProps(auth);
     const thread = forumApi.threadId(propsValue.thread);
     const details = await forumApi.getThread({ auth: connection, thread });
-    const { posts, total } = await forumApi.newestPosts({
+    const { posts, total, omitted, incomplete } = await forumApi.newestPosts({
       auth: connection,
       thread: details,
       limit: nextcloudClient.clampLimit({ value: propsValue.limit, fallback: 50, max: 200 }),
@@ -37,7 +37,9 @@ export const readForumThreadAction = createAction({
     return {
       thread: forumApi.summarizeThread({ auth: connection, thread: details }),
       order: 'oldest first',
-      ...(total > posts.length ? { total, olderPostsOmitted: total - posts.length } : {}),
+      ...(total > posts.length ? { total } : {}),
+      ...(omitted > 0 ? { olderPostsOmitted: omitted } : {}),
+      ...(incomplete === undefined ? {} : { incomplete }),
       posts: posts.map((post) => ({
         id: post.id,
         author: post.author,

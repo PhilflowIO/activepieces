@@ -42,16 +42,15 @@ async function getThread({ auth, thread }: { auth: NextcloudAuthProps; thread: n
   return toThread(data);
 }
 
-async function newestPosts({ auth, thread, limit }: { auth: NextcloudAuthProps; thread: ForumThread; limit: number }): Promise<{ posts: ForumPost[]; total: number }> {
-  const { posts, whole } = await collectPosts({ auth, thread });
+async function newestPosts({ auth, thread, limit }: { auth: NextcloudAuthProps; thread: ForumThread; limit: number }): Promise<NewestPosts> {
+  const { posts, whole, repeated } = await collectPosts({ auth, thread });
   // The app counts the replies of a thread, without the opening post, which may be deleted.
-  const total = whole ? posts.length : Math.max(posts.length, thread.postCount + posts.filter((post) => post.isFirstPost).length);
-  if (posts.length <= limit) {
-    return { posts, total };
-  }
+  const total = Math.max(posts.length, thread.postCount + posts.filter((post) => post.isFirstPost).length);
+  const incomplete = missingPosts({ thread, posts, total, cut: whole || repeated });
   const opening = limit > 1 ? posts.filter((post) => post.isFirstPost) : [];
-  const newest = posts.filter((post) => !opening.includes(post)).slice(opening.length - limit);
-  return { posts: [...opening, ...newest], total };
+  const newest = posts.filter((post) => !opening.includes(post)).slice(-Math.max(1, limit - opening.length));
+  const shown = posts.length <= limit ? posts : [...opening, ...newest];
+  return { posts: shown, total, omitted: (incomplete === undefined ? total : posts.length) - shown.length, incomplete };
 }
 
 async function createReply({ auth, thread, content, parentPostId }: { auth: NextcloudAuthProps; thread: number; content: string; parentPostId?: number }): Promise<ForumPost> {
@@ -107,19 +106,35 @@ function categoryId(value: unknown): number {
  * page, and only reading all of them finds it. A thread too long for that is
  * read from its start, its end and the page of the post the app calls its last.
  */
-async function collectPosts({ auth, thread }: { auth: NextcloudAuthProps; thread: ForumThread }): Promise<{ posts: ForumPost[]; whole: boolean }> {
+async function collectPosts({ auth, thread }: { auth: NextcloudAuthProps; thread: ForumThread }): Promise<{ posts: ForumPost[]; whole: boolean; repeated: boolean }> {
   const first = await readPage({ auth, thread: thread.id, page: 1 });
   const whole = first.totalPages <= MAX_PAGES;
-  const from = whole ? 2 : first.totalPages - MAX_PAGES + 3;
-  const pages = [first];
-  for (let page = from; page <= first.totalPages; page++) {
-    pages.push(await readPage({ auth, thread: thread.id, page }));
+  const following = whole ? first.totalPages - 1 : MAX_PAGES - 2;
+  const byId = new Map(first.posts.map((post) => [post.id, post]));
+  let repeated = false;
+  for (let index = 0; index < following; index += 1) {
+    const { posts } = await readPage({ auth, thread: thread.id, page: first.totalPages - following + 1 + index });
+    repeated = repeated || (posts.length > 0 && posts.every((post) => byId.has(post.id)));
+    posts.forEach((post) => byId.set(post.id, post));
   }
-  if (!whole && thread.lastPostId !== null && !pages.some((page) => page.posts.some((post) => post.id === thread.lastPostId))) {
-    pages.push(await readPage({ auth, thread: thread.id, page: 0, showing: thread.lastPostId }));
+  if (thread.lastPostId !== null && !byId.has(thread.lastPostId)) {
+    const { posts } = await readPage({ auth, thread: thread.id, page: 0, showing: thread.lastPostId });
+    posts.forEach((post) => byId.set(post.id, post));
   }
-  const byId = new Map(pages.flatMap((page) => page.posts).map((post) => [post.id, post]));
-  return { posts: [...byId.values()].sort((left, right) => left.createdAt - right.createdAt || left.id - right.id), whole };
+  return { posts: [...byId.values()].sort((left, right) => left.createdAt - right.createdAt || left.id - right.id), whole, repeated };
+}
+
+/*
+ * What the server kept back, in words, or nothing. `cut` says that the posts read
+ * should have been all of them, or that the server gave the same page again.
+ */
+function missingPosts({ thread, posts, total, cut }: { thread: ForumThread; posts: ForumPost[]; total: number; cut: boolean }): string | undefined {
+  const newestMissing = thread.lastPostId !== null && !posts.some((post) => post.id === thread.lastPostId);
+  if (posts.length < total && (cut || newestMissing)) {
+    const newest = newestMissing ? ' The newest post is not among them.' : thread.lastPostId === null ? ' Newer posts may be missing.' : '';
+    return `Nextcloud counts ${total} posts in this thread, but only ${posts.length} could be read.${newest}`;
+  }
+  return newestMissing ? 'The newest post of this thread could not be read.' : undefined;
 }
 
 async function readPage({ auth, thread, page, showing }: { auth: NextcloudAuthProps; thread: number; page: number; showing?: number }): Promise<{ posts: ForumPost[]; totalPages: number }> {
@@ -138,7 +153,7 @@ async function readPage({ auth, thread, page, showing }: { auth: NextcloudAuthPr
   const pagination = values.isRecord(data['pagination']) ? data['pagination'] : {};
   return {
     posts: [...opening, ...replies, ...nested].filter(values.isRecord).filter((entry) => isNilValue(entry['deletedAt'])).map((entry) => toPost(entry)),
-    totalPages: values.numberOf(pagination['totalPages']) ?? 1,
+    totalPages: wholeNumber(pagination['totalPages']) || 1,
   };
 }
 
@@ -198,8 +213,8 @@ function toThread(entry: Record<string, unknown>): ForumThread {
     categoryName: values.textOf(entry['categoryName']) ?? null,
     authorId: values.textOf(entry['authorId']) ?? '',
     author: displayName({ author: entry['author'], fallback: values.textOf(entry['authorId']) ?? '' }),
-    postCount: values.numberOf(entry['postCount']) ?? 0,
-    lastPostId: values.numberOf(entry['lastPostId']) ?? null,
+    postCount: wholeNumber(entry['postCount']),
+    lastPostId: wholeNumber(entry['lastPostId']) || null,
     viewCount: values.numberOf(entry['viewCount']) ?? 0,
     isPinned: entry['isPinned'] === true,
     isLocked: entry['isLocked'] === true,
@@ -259,8 +274,10 @@ function isNilValue(value: unknown): boolean {
   return value === null || value === undefined;
 }
 
-
-
+// A count is only believed as a whole number that is exact; anything else counts as zero.
+function wholeNumber(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
 
 const FORUM_BASE = '/apps/forum/api';
 const ALL_THREADS_LIMIT = 200;
@@ -321,6 +338,13 @@ export type ForumThreadSummary = {
   lastActivity: string | null;
   lastReplyAuthor: string | null;
   url: string;
+};
+
+export type NewestPosts = {
+  posts: ForumPost[];
+  total: number;
+  omitted: number;
+  incomplete: string | undefined;
 };
 
 export type ForumPost = {
