@@ -129,6 +129,30 @@ describe('nextcloudAuth', () => {
     await expect(validate(props)).rejects.toMatchObject({ status: 401 });
     expect(requests).toHaveLength(1);
   });
+
+  it.each([403, 302, 404, 429, 500, 503])('never calls a %i a wrong password', async (status) => {
+    const requests = mockFetch(() => new Response('', { status }));
+    await expect(validate(props)).rejects.toMatchObject({ status });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('never calls an answer that is no OCS answer a wrong password', async () => {
+    for (const body of ['<html>Hotel Wi-Fi</html>', '{"hello":"world"}']) {
+      const requests = mockFetch(() => new Response(body, { status: 200 }));
+      await expect(validate(props)).rejects.toMatchObject({ status: 200 });
+      expect(requests).toHaveLength(1);
+    }
+  });
+
+  it('never calls a server that cannot be reached or does not answer a wrong password', async () => {
+    for (const error of [new TypeError('fetch failed'), Object.assign(new Error('aborted'), { name: 'AbortError' })]) {
+      const requests = mockFetch(() => {
+        throw error;
+      });
+      await expect(validate(props)).rejects.toMatchObject({ name: 'NextcloudApiError', status: 0 });
+      expect(requests).toHaveLength(1);
+    }
+  });
 });
 
 function endless(): ReadableStream<Uint8Array> {

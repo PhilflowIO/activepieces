@@ -1,5 +1,5 @@
 import { AppConnectionValueForAuthProperty, PieceAuth, Property } from '@activepieces/pieces-framework';
-import { NextcloudApiError, NextcloudAuthProps, nextcloudClient } from './common/client';
+import { NextcloudAuthProps, nextcloudClient } from './common/client';
 
 export const nextcloudAuth = PieceAuth.CustomAuth({
   displayName: 'Connection',
@@ -34,15 +34,10 @@ Works with any Nextcloud you can sign in to as a normal user, no admin rights ne
     } catch (error) {
       return { valid: false, error: error instanceof Error ? error.message : 'Invalid Nextcloud address.' };
     }
-    try {
-      await nextcloudClient.ocs({ auth, method: 'GET', path: '/cloud/user' });
-      return { valid: true };
-    } catch (error) {
-      if (error instanceof NextcloudApiError && (error.status === 401 || error.status === 403)) {
-        throw error;
-      }
-      return { valid: false, error: error instanceof Error ? error.message : 'Invalid Nextcloud address, user name or app password.' };
-    }
+    // Only an answer of this Nextcloud judges the sign-in: a server that is down, throttles or answers with
+    // something else throws with its status (0 when none came), so the caller never takes it for a refused password.
+    await nextcloudClient.ocs({ auth, method: 'GET', path: '/cloud/user' });
+    return { valid: true };
   },
   getConnectionIdentifier: async ({ auth }) => {
     const host = hostOf(auth.serverUrl);
