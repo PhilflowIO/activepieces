@@ -32,6 +32,9 @@ function serverUrl(auth: NextcloudAuthProps): string {
   if (isNil(parsed)) {
     throw new NextcloudApiError({ status: 0, message: 'The Nextcloud address must be a full https link, for example https://cloud.example.com' });
   }
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    throw new NextcloudApiError({ status: 0, message: 'The Nextcloud address must not contain a user name or password. Enter only the address, for example https://cloud.example.com' });
+  }
   return trimmed;
 }
 
@@ -92,7 +95,7 @@ async function send({ auth, method, url, query, headers, body, responseType, tim
       const text = await readCapped({ response, maxBytes: MAX_ERROR_BODY_BYTES })
         .then((captured) => UTF8.decode(captured.data))
         .catch(() => '');
-      throw new NextcloudApiError({ status: response.status, message: describeFailure({ status: response.status, text, headers: responseHeaders }) });
+      throw new NextcloudApiError({ status: response.status, message: describeFailure({ auth, status: response.status, text, headers: responseHeaders }) });
     }
     return { status: response.status, headers: responseHeaders, body: await readBody({ response, responseType, maxBytes }) };
   } catch (error) {
@@ -102,7 +105,7 @@ async function send({ auth, method, url, query, headers, body, responseType, tim
     if (error instanceof Error && error.name === 'AbortError') {
       throw new NextcloudApiError({ status: 0, message: `Nextcloud did not answer within ${limit / 1000} seconds.` });
     }
-    throw new NextcloudApiError({ status: 0, message: `Nextcloud could not be reached: ${error instanceof Error ? error.message : String(error)}` });
+    throw new NextcloudApiError({ status: 0, message: describeUnreachable({ auth, reason: error instanceof Error ? error.message : String(error) }) });
   } finally {
     clearTimeout(timer);
   }
@@ -235,24 +238,111 @@ function isOcsEnvelope(value: unknown): value is { ocs: { data: unknown } } {
   return typeof value === 'object' && value !== null && 'ocs' in value && typeof value.ocs === 'object' && value.ocs !== null && 'data' in value.ocs;
 }
 
-function describeFailure({ status, text, headers }: { status: number; text: string; headers: Record<string, string> }): string {
+function describeUnreachable({ auth, reason }: { auth: NextcloudAuthProps; reason: string }): string {
+  const shown = reason.slice(0, 500);
+  return repeatsLogin({ auth, text: shown }) ? 'Nextcloud could not be reached.' : `Nextcloud could not be reached: ${shown}`;
+}
+
+function describeFailure({ auth, status, text, headers }: { auth: NextcloudAuthProps; status: number; text: string; headers: Record<string, string> }): string {
   if (status === 503 && headers['x-nextcloud-maintenance-mode'] === '1') {
     return 'Nextcloud is in maintenance mode right now. Try again later.';
   }
-  const detail = vendorMessage(text)?.replace(/\.+$/, '');
+  const detail = vendorMessage({ auth, text })?.replace(/\.+$/, '');
   const hint = STATUS_HINTS[status];
   return [`Nextcloud returned an error (${status})`, detail, hint]
     .filter((part): part is string => !isNil(part) && part.length > 0)
     .join('. ');
 }
 
-function vendorMessage(text: string): string | undefined {
-  const fromJson = jsonMessage(text);
-  if (!isNil(fromJson)) {
-    return fromJson.slice(0, 500);
+function vendorMessage({ auth, text }: { auth: NextcloudAuthProps; text: string }): string | undefined {
+  const shown = (jsonMessage(text) ?? /<s:message>([^<]*)<\/s:message>/.exec(text)?.[1]?.trim())?.slice(0, 500);
+  return isNil(shown) || shown.length === 0 || repeatsLogin({ auth, text: shown }) ? undefined : shown;
+}
+
+/*
+ * A server or proxy may send the request's own login back in its error, encoded
+ * in its own way, wrapped or cut short. A text holding six letters or digits in a
+ * row of the app password or of the header is left out whole. It is read as it
+ * stands and after every step of decoding it. Where the password has other signs,
+ * anything may stand in the text, so it does not matter how those are encoded.
+ * A password with fewer than six letters and digits cannot be told from ordinary
+ * words, so then no text is passed on.
+ */
+function repeatsLogin({ auth, text }: { auth: NextcloudAuthProps; text: string }): boolean {
+  const password = signsOf(auth.appPassword.trim());
+  if (password.length < SECRET_RUN) {
+    return true;
   }
-  const fromXml = /<s:message>([^<]*)<\/s:message>/.exec(text)?.[1]?.trim();
-  return fromXml && fromXml.length > 0 ? fromXml.slice(0, 500) : undefined;
+  const secrets = [password, signsOf(basicAuth(auth).slice('Basic '.length))];
+  return readings(text).some((reading) =>
+    secrets.some((secret) => holdsRun({ text: reading.toLowerCase(), secret }) || holdsRun({ text: bare(reading), secret: signsOf(secret.map(({ sign }) => sign).join('')) })),
+  );
+}
+
+// The letters and digits of a secret, each with the room the signs before it may take in a text.
+function signsOf(secret: string): SecretSign[] {
+  const signs: SecretSign[] = [];
+  let others = 0;
+  for (const sign of secret.toLowerCase()) {
+    if (/[a-z0-9]/.test(sign)) {
+      signs.push({ sign, room: others * ESCAPED_SIGN_LENGTH });
+      others = 0;
+    } else {
+      others += 1;
+    }
+  }
+  return signs;
+}
+
+function holdsRun({ text, secret }: { text: string; secret: SecretSign[] }): boolean {
+  return secret.slice(SECRET_RUN - 1).some((_, start) => {
+    const [first, ...rest] = secret.slice(start, start + SECRET_RUN);
+    let ends = Array.from({ length: text.length }, (_sign, at) => at).filter((at) => text[at] === first.sign);
+    for (const { sign, room } of rest) {
+      const next = new Set<number>();
+      for (const end of ends) {
+        for (let at = end + 1; at <= end + 1 + room && at < text.length; at += 1) {
+          if (text[at] === sign) {
+            next.add(at);
+          }
+        }
+      }
+      ends = [...next];
+    }
+    return ends.length > 0;
+  });
+}
+
+function bare(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+// The text as it stands and after every single step of decoding, also where it is encoded several deep.
+function readings(text: string): string[] {
+  const found = [text];
+  for (let round = 0; round < 5; round += 1) {
+    const before = found.length;
+    for (const [escape, base] of ESCAPES) {
+      const current = found[found.length - 1];
+      const next = current.replace(escape, (_, code: string) => character(parseInt(code, base)));
+      if (next !== current) {
+        found.push(next);
+      }
+    }
+    const current = found[found.length - 1];
+    const plain = current.replace(/&amp;/gi, '&');
+    if (plain !== current) {
+      found.push(plain);
+    }
+    if (found.length === before) {
+      break;
+    }
+  }
+  return found;
+}
+
+function character(point: number): string {
+  return point <= 0x10ffff ? String.fromCodePoint(point) : '';
 }
 
 function jsonMessage(text: string): string | undefined {
@@ -279,6 +369,19 @@ function jsonMessage(text: string): string | undefined {
 const REQUEST_TIMEOUT_MS = 120_000;
 const DEFAULT_BODY_BYTES = 20 * 1024 * 1024;
 const MAX_ERROR_BODY_BYTES = 64 * 1024;
+const SECRET_RUN = 6;
+const ESCAPED_SIGN_LENGTH = 16;
+const ESCAPES: [RegExp, number][] = [
+  [/%u([0-9a-f]{4})/gi, 16],
+  [/%([0-9a-f]{2})/gi, 16],
+  [/\\u([0-9a-f]{4})/gi, 16],
+  [/\\u\{([0-9a-f]{1,6})\}/gi, 16],
+  [/\\x([0-9a-f]{2})/gi, 16],
+  [/\\([0-3][0-7]{2})/g, 8],
+  [/=([0-9a-f]{2})/gi, 16],
+  [/&#x([0-9a-f]{1,6});?/gi, 16],
+  [/&#(\d{1,7});?/g, 10],
+];
 const UTF8 = new TextDecoder('utf-8');
 const STATUS_HINTS: Record<number, string> = {
   401: 'Nextcloud refused the login. Check the user name and the app password in your connection; the connection is not retried automatically',
@@ -297,6 +400,8 @@ export type NextcloudAuthProps = {
   username: string;
   appPassword: string;
 };
+
+type SecretSign = { sign: string; room: number };
 
 type ResponseKind = 'json' | 'text' | 'buffer';
 
